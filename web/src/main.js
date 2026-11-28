@@ -136,7 +136,7 @@ async function main() {
 
   initInput(canvas, (code, shifted) => {
     if (code === 'KeyH') { showPerf = !showPerf; $('perf').hidden = !showPerf; }
-    else if (code === 'Home' || code === 'Digit0') going = bodyRow[3], flyTo(bodies.pos(3, 0), bodies.pos(3, 1), bodies.pos(3, 2), bodies.radius(3) * 4, 6);
+    else if (code === 'Home' || code === 'Digit0') { going = bodyRow[3]; flyTo(bodies.pos(3, 0), bodies.pos(3, 1), bodies.pos(3, 2), bodies.radius(3) * 4, 6); flash('Home: the Earth'); }
     else if (code === 'KeyO') { setLock(!flight.lock); if (target.on) flash(flight.lock ? 'Locked on to ' + target.name : 'Lock released'); }
     else if (code === 'Comma') stepRate(-1, shifted); else if (code === 'Period') stepRate(1, shifted); else if (code === 'Slash') clockNow(); else if (code === 'KeyT') togglePause();
     else if (code === 'KeyI') { if (target.on) showInfo(!$('info').classList.contains('on')); }

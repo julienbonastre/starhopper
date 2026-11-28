@@ -28,7 +28,8 @@ export function initInput(canvas, onAction) {
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
     if (e.code === 'Tab' || e.code === 'Space') e.preventDefault();
-    if (!e.repeat) onAction(e.code, e.shiftKey);
+    // the 0 on a number pad, or on a layout that puts it elsewhere, is the same key as the top row's
+    if (!e.repeat) onAction(e.key === '0' ? 'Digit0' : e.code, e.shiftKey);
     keys.add(e.code);
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
@@ -137,6 +138,9 @@ export function initInput(canvas, onAction) {
 // start an eased flight to a point, stopping `stop` parsecs short of it
 // (q1: an orientation to arrive with, turned to steadily over the whole flight; otherwise the camera faces the target)
 export function flyTo(x, y, z, stop, dur = 7, q1 = null) {
+  // The scroll throttle stays where it was left, and a fly-to's pace follows the throttle: left pulled back, it
+  // would hold the flight at a crawl or a standstill with nothing on screen to say why. A new fly-to starts it level.
+  if (flight.wheel) flight.thr = 0;
   go.on = true; go.t = 0; go.dur = dur;
   go.from.set(cam.p); go.to[0] = x; go.to[1] = y; go.to[2] = z; go.stop = stop;
   const dx = x - cam.p[0], dy = y - cam.p[1], dz = z - cam.p[2];

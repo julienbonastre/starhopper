@@ -35,3 +35,17 @@ test('manual thrust cancels a fly-to without reporting completion', () => {
   delete globalThis.addEventListener;
   delete globalThis.document;
 });
+
+test('a fly-to started with the scroll throttle pulled back still arrives', () => {
+  cam.p.fill(0); cam.q.set([0, 0, 0, 1]); basis();
+  flight.wheel = true; flight.thr = -1;            // the desktop throttle stays where it was left: here, full reverse
+  flyTo(10, 0, 0, 1, 1);
+  assert.equal(flight.thr, 0, 'the throttle is levelled when the flight starts');
+  updateFlight(0.5);
+  assert.equal(updateFlight(0.5), true, 'and the flight completes in its own time');
+  // a finger held on the touch strip is a deliberate pace, and is left alone
+  flight.wheel = false; flight.thr = -0.5;
+  flyTo(20, 0, 0, 1, 1);
+  assert.equal(flight.thr, -0.5);
+  cancelGoto(); flight.thr = 0;
+});
