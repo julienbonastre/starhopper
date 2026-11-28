@@ -313,7 +313,7 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
   let d = normalize(G.right * i.ndc.x * G.aspect / G.focal + G.up * i.ndc.y / G.focal + G.fwd);
   let omega = OMEGA;
   let jit = ign(i.pos.xy);
-  var sum = vec3f(0.0);
+  var sum = vec3f(0.0); var stars = vec3f(0.0);
   let nv = u32(V.count);
   for (var g = 0u; g < nv; g++) {
     let v = V.v[g];
@@ -366,21 +366,56 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
       if (tr < 0.01) { break; }
     }
     sum += acc * v.lum * omega * v.weight;
+    // from inside a galaxy, or close by, its glow is the light of stars that a camera would begin to resolve
+    stars += acc * v.lum * omega * v.weight * (1.0 - smoothstep(1.2, 3.0, length(oc)));
   }
-  return vec4f(sum * G.exposure * G.diffuse * G.proc, 1.0);
+  // alpha: how much of this pixel is such starlight (the blit turns that share into grain)
+  return vec4f(sum * G.exposure * G.diffuse * G.proc, dot(stars, vec3f(0.3333)) * G.exposure * G.diffuse * G.proc);
 }`;
 const BLIT = /*wgsl*/`
-@group(0) @binding(0) var src: texture_2d<f32>;
-@group(0) @binding(1) var smp: sampler;
+${GLOBALS}
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var smp: sampler;
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO { var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o; }
+fn hash3(p: vec3f) -> vec3f {
+  var q = fract(p * vec3f(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33);
+  return fract((q.xxy + q.yxx) * q.zyx);
+}
+// Star grain. A galaxy's glow seen from inside is millions of stars too faint to draw one by one; a camera shows
+// them as grain, not as smooth haze. Part of the glow is gathered into faint dots fixed on the sky (cells on a cube
+// around the camera, a few pixels each, one dot per cell with its own place and brightness), keeping the total.
+// Procedural: the dots are not stars from any catalogue.
+fn dots(uv: vec2f, face: f32, pix: f32, px: f32) -> f32 {
+  let cell = exp2(ceil(log2(pix * px) * 2.0) * 0.5);           // px to 1.4 px pixels, in steps so the pattern holds still
+  let g = uv / cell; let id = floor(g); let h = hash3(vec3f(id, face * 17.0 + 3.0));
+  if (h.z > 0.62) { return 0.0; }
+  let r = length(fract(g) - (0.22 + 0.56 * h.xy)) * cell / pix;   // pixels from this cell's dot
+  let n = cell / pix; let u = h.z / 0.62;
+  return u * u * 3.0 * exp(-r * r / 0.98) * n * n / (3.08 * 0.62);   // more faint than bright (mean 1); sigma 0.7 px
+}
+fn grain(d: vec3f) -> f32 {
+  let a = abs(d); var uv: vec2f; var face: f32;
+  if (a.x >= a.y && a.x >= a.z) { uv = d.yz / a.x; face = select(0.0, 1.0, d.x < 0.0); }
+  else if (a.y >= a.z) { uv = d.xz / a.y; face = select(2.0, 3.0, d.y < 0.0); }
+  else { uv = d.xy / a.z; face = select(4.0, 5.0, d.z < 0.0); }
+  let pix = 2.0 / (G.focal * G.viewport.y);                    // one pixel, in radians
+  // two lattices of different pitch, one turned against the other, each with a third of its cells empty: no grid shows
+  return 0.5 * (dots(uv, face, pix, 2.1) + dots(vec2f(uv.x * 0.857 - uv.y * 0.515, uv.x * 0.515 + uv.y * 0.857), face + 7.0, pix, 2.9));
+}
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   // a wide tent over the reduced-resolution haze: the march's sampling pattern does not survive it
   let t = 1.25 / vec2f(textureDimensions(src));
-  var c = textureSampleLevel(src, smp, i.uv, 0.0).rgb * 0.2;
-  c += (textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0).rgb + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0).rgb
-      + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0).rgb + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0).rgb) * 0.2;
-  return vec4f(c, 1.0);
+  var c = textureSampleLevel(src, smp, i.uv, 0.0) * 0.2;
+  c += (textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0)
+      + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0)) * 0.2;
+  let share = clamp(c.a / max(dot(c.rgb, vec3f(0.3333)), 1e-6), 0.0, 1.0) * 0.34;
+  if (share > 0.01) {
+    let ndc = (i.pos.xy / G.viewport * 2.0 - 1.0) * vec2f(1.0, -1.0);
+    let d = normalize(G.right * ndc.x * G.aspect / G.focal + G.up * ndc.y / G.focal + G.fwd);
+    return vec4f(c.rgb * (1.0 - share + share * grain(d)), 1.0);
+  }
+  return vec4f(c.rgb, 1.0);
 }`;
 
 export async function initGalaxies(gpu, globalsBuf, base, quality) {
@@ -437,8 +472,8 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     const s = quality.volScale;
     volTex = device.createTexture({ size: [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     const view = volTex.createView();
-    volAttach = { colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] };
-    blitBind = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: view }, { binding: 1, resource: smp }] });
+    volAttach = { colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] };
+    blitBind = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: view }, { binding: 2, resource: smp }] });
   }
 
   // the (up to) four galaxies that loom largest: these are ray-marched
