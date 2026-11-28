@@ -20,7 +20,7 @@ const NOISE_STUB = /*wgsl*/`fn vnoise(p: vec3f) -> f32 { return 0.5; }
 `;
 const MODEL = /*wgsl*/`
 const THIN = 0.74;
-struct GalP { fb: f32, rb: f32, h: f32, hz: f32, hzt: f32, col: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32 }
+struct GalP { fb: f32, rb: f32, h: f32, hz: f32, hzt: f32, col: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32, wob: f32 }
 // Hubble sequence: 0 E, 1 S0, 2 Sa, 3 Sab, 4 Sb, 5 Sbc, 6 Sc, 7 Scd, 8 Sd/Sm, 9 Irr
 const FB = array<f32, 10>(1.0, 0.55, 0.42, 0.34, 0.26, 0.18, 0.12, 0.08, 0.04, 0.0);
 const PITCH = array<f32, 10>(9.0, 9.0, 9.0, 11.0, 14.0, 17.0, 20.0, 24.0, 28.0, 30.0);
@@ -43,6 +43,7 @@ fn galParams(t: u32, flat: f32, seed: u32) -> GalP {
   p.qz = flat;
   p.wind = select(-1.0, 1.0, (seed & 2u) != 0u);
   p.phase = f32((seed >> 8u) & 255u) * 0.0246;
+  p.wob = 0.0;                                   // arm wander where there is no fine detail yet (the sprite sets it)
   return p;
 }
 // Surface brightness is shown as the flux falling on one pixel of a reference view (1000 px tall, 60 degrees), so the
@@ -86,7 +87,8 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   var n1 = 0.5; var n2 = 0.5; var nf = 0.5; var nc = 0.5; var wob = 0.0;
   // real arms are not ruled spirals: a slow wander in phase bends, forks and breaks them (on a lattice turned
   // away from the axes)
-  if (detail > 0.0) { wob = (vnoise(vec3f(q.x * 1.9 + q.y * 1.6, q.y * 1.9 - q.x * 1.6, 0.37) + sd * 1.3) - 0.5) * 3.0 * detail; }
+  let wd = max(detail, p.wob);
+  if (wd > 0.0) { wob = (vnoise(vec3f(q.x * 1.9 + q.y * 1.6, q.y * 1.9 - q.x * 1.6, 0.37) + sd * 1.3) - 0.5) * 3.0 * wd; }
   let ph = p.arms * (th - log(max(r, 0.02)) * p.pitch) + p.phase + wob;
   let c = 0.5 + 0.5 * cos(ph);
   let c2 = 0.5 + 0.5 * cos(2.0 * ph + 1.3 - wob * 1.6);          // spurs and secondary arms at twice the count
@@ -275,7 +277,9 @@ struct VO {
       // face-on basis in the disc plane
       let ax = normalize(cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.x) > 0.7)));
       let ay = cross(n, ax);
-      var Ps = P; Ps.armC *= smoothstep(10.0, 60.0, i.prm.w);
+      // A small galaxy is a smooth disc with a hint of arms: full-contrast arms with none of the fine structure that
+      // breaks them up read as a drawn spiral. The arms come in with size, already bent and uneven (wob).
+      var Ps = P; Ps.armC *= 0.35 + 0.65 * smoothstep(40.0, 170.0, i.prm.w); Ps.armC *= smoothstep(10.0, 40.0, i.prm.w); Ps.wob = smoothstep(12.0, 45.0, i.prm.w);
       let sd = f32(i.id.y & 1023u); let detail = smoothstep(45.0, 220.0, i.prm.w); let foot = 1.0 / (i.prm.w * G.pxScale);
       // Seen nearly edge-on, a sheet has no thickness to show and the clamped tilt would smear the disc into a
       // striped band. There the ray is taken at its closest pass by the centre instead: the disc's light at that
