@@ -421,13 +421,23 @@ fn hash3(p: vec3f) -> vec3f {
 // them as grain, not as smooth haze. Part of the glow is gathered into faint dots fixed on the sky (cells on a cube
 // around the camera, a few pixels each, one dot per cell with its own place and brightness), keeping the total.
 // Procedural: the dots are not stars from any catalogue.
-fn dots(uv: vec2f, face: f32, pix: f32, px: f32) -> f32 {
+// One lattice of dots. px: cell size in pixels; occ: the share of cells holding a dot (thinned or crowded by crowd,
+// around 1); tail: how steeply brightness falls off among them (high: a few bright, most faint). Mean 1 over the sky.
+fn dots(uv: vec2f, face: f32, pix: f32, px: f32, occ: f32, tail: f32, crowd: f32) -> f32 {
   let cell = exp2(ceil(log2(pix * px) * 2.0) * 0.5);           // px to 1.4 px pixels, in steps so the pattern holds still
   let g = uv / cell; let id = floor(g); let h = hash3(vec3f(id, face * 17.0 + 3.0));
-  if (h.z > 0.62) { return 0.0; }
-  let r = length(fract(g) - (0.22 + 0.56 * h.xy)) * cell / pix;   // pixels from this cell's dot
-  let n = cell / pix; let u = h.z / 0.62;
-  return u * u * 3.0 * exp(-r * r / 0.98) * n * n / (3.08 * 0.62);   // more faint than bright (mean 1); sigma 0.7 px
+  let o = min(occ * crowd, 0.95);
+  if (h.z > o) { return 0.0; }
+  let r = length(fract(g) - (0.2 + 0.6 * h.xy)) * cell / pix;   // pixels from this cell's dot
+  let n = cell / pix; let u = h.z / o;
+  return pow(u, tail) * (tail + 1.0) * exp(-r * r / 0.98) * n * n / (3.08 * occ);   // sigma 0.7 px
+}
+// star counts are never even: a slow unevenness (patches some tens of pixels across) crowds the dots here and thins them there
+fn crowding(uv: vec2f, face: f32, pix: f32) -> f32 {
+  let g = uv / (pix * 46.0); let id = floor(g); var f = fract(g); f = f * f * (3.0 - 2.0 * f);
+  let a = hash3(vec3f(id, face + 31.0)).x; let b = hash3(vec3f(id + vec2f(1.0, 0.0), face + 31.0)).x;
+  let c = hash3(vec3f(id + vec2f(0.0, 1.0), face + 31.0)).x; let e = hash3(vec3f(id + vec2f(1.0, 1.0), face + 31.0)).x;
+  return 0.35 + 1.3 * mix(mix(a, b, f.x), mix(c, e, f.x), f.y);
 }
 fn grain(d: vec3f) -> f32 {
   let a = abs(d); var uv: vec2f; var face: f32;
@@ -435,8 +445,12 @@ fn grain(d: vec3f) -> f32 {
   else if (a.y >= a.z) { uv = d.xz / a.y; face = select(2.0, 3.0, d.y < 0.0); }
   else { uv = d.xy / a.z; face = select(4.0, 5.0, d.z < 0.0); }
   let pix = 2.0 / (G.focal * G.viewport.y);                    // one pixel, in radians
-  // two lattices of different pitch, one turned against the other, each with a third of its cells empty: no grid shows
-  return 0.5 * (dots(uv, face, pix, 2.1) + dots(vec2f(uv.x * 0.857 - uv.y * 0.515, uv.x * 0.515 + uv.y * 0.857), face + 7.0, pix, 2.9));
+  let cr = crowding(uv, face, pix);
+  let uv2 = vec2f(uv.x * 0.857 - uv.y * 0.515, uv.x * 0.515 + uv.y * 0.857);
+  let uv3 = vec2f(uv.x * 0.438 + uv.y * 0.899, -uv.x * 0.899 + uv.y * 0.438);
+  // three lattices turned against one another, so no grid shows: many faint dots, fewer brighter ones, and a
+  // scattering brighter still, all kept below the faintest catalogued stars
+  return 0.6 * dots(uv, face, pix, 2.1, 0.55, 1.5, cr) + 0.3 * dots(uv2, face + 7.0, pix, 3.6, 0.34, 2.2, cr) + 0.1 * dots(uv3, face + 13.0, pix, 6.0, 0.3, 3.5, cr);
 }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   // a wide tent over the reduced-resolution haze: the march's sampling pattern does not survive it
@@ -444,7 +458,9 @@ fn grain(d: vec3f) -> f32 {
   var c = textureSampleLevel(src, smp, i.uv, 0.0) * 0.2;
   c += (textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0)
       + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0)) * 0.2;
-  let share = clamp(c.a / max(dot(c.rgb, vec3f(0.3333)), 1e-6), 0.0, 1.0) * 0.34;
+  // only where there is glow enough to be a crowd of stars: away from the band the sky keeps its few real ones
+  let lum = dot(c.rgb, vec3f(0.3333));
+  let share = clamp(c.a / max(lum, 1e-6), 0.0, 1.0) * 0.38 * smoothstep(0.0015, 0.009, lum);
   if (share > 0.01) {
     let ndc = (i.pos.xy / G.viewport * 2.0 - 1.0) * vec2f(1.0, -1.0);
     let d = normalize(G.right * ndc.x * G.aspect / G.focal + G.up * ndc.y / G.focal + G.fwd);
