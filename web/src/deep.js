@@ -205,5 +205,32 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
   function draw(pass) { if (!live) return; pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.setVertexBuffer(0, buf); pass.draw(4, live); }
   function drawBig(pass) { if (!big) return; pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.setVertexBuffer(0, bufBig); pass.draw(4, big); }
   const find = (name) => objs.findIndex((o) => o[0] === name);
-  return { update, draw, drawBig, hasBig: () => big > 0, near, find, count: N, name: (i) => objs[i][0], labelled: (i) => objs[i][1] === 1, pos: (i, a) => pos[i * 3 + a], radius: (i) => rad[i], absmag: (i) => absmag[i], kind: (i) => data.kinds[kind[i]] };
+  // Objects catalogued inside another galaxy (the pipeline gives each its host's distance) all sit at one distance
+  // from the Earth: right from here, but seen from the side they float off the disc on a shell around us. Each is
+  // moved along our line of sight onto its host's disc plane, which keeps its place in our sky. This is the usual
+  // deprojection, an assumption: nothing measures their depth. Globulars are halo objects and stay put, as does
+  // anything whose host is too nearly edge-on for the plane to pin it down. Returns how many were moved.
+  function seat(gal) {
+    let moved = 0;
+    for (let i = 0; i < N; i++) {
+      const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], d = Math.hypot(x, y, z);
+      if (d < 30000 || kind[i] === 1) continue;
+      let host = -1, best = 1.5;
+      for (let g = 0; g < gal.count; g++) {
+        const gx = gal.pos(g, 0), gy = gal.pos(g, 1), gz = gal.pos(g, 2), gd = Math.hypot(gx, gy, gz);
+        if (Math.abs(gd - d) > 0.3 * d) continue;
+        const k = d / gd, off = Math.hypot(x - gx * k, y - gy * k, z - gz * k) / gal.radius(g);   // sky offset in host radii
+        if (off < best) { best = off; host = g; }
+      }
+      if (host < 0) continue;
+      const nx = gal.normal(host, 0), ny = gal.normal(host, 1), nz = gal.normal(host, 2);
+      const dn = (x * nx + y * ny + z * nz) / d; if (Math.abs(dn) < 0.2) continue;
+      const t = (gal.pos(host, 0) * nx + gal.pos(host, 1) * ny + gal.pos(host, 2) * nz) / dn;   // distance to the plane along our line
+      const qx = x / d * t, qy = y / d * t, qz = z / d * t;
+      if (Math.hypot(qx - gal.pos(host, 0), qy - gal.pos(host, 1), qz - gal.pos(host, 2)) > 1.6 * gal.radius(host)) continue;
+      pos[i * 3] = qx; pos[i * 3 + 1] = qy; pos[i * 3 + 2] = qz; moved++;
+    }
+    return moved;
+  }
+  return { seat, update, draw, drawBig, hasBig: () => big > 0, near, find, count: N, name: (i) => objs[i][0], labelled: (i) => objs[i][1] === 1, pos: (i, a) => pos[i * 3 + a], radius: (i) => rad[i], absmag: (i) => absmag[i], kind: (i) => data.kinds[kind[i]] };
 }
