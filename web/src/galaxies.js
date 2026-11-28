@@ -52,6 +52,7 @@ const OMEGA = 1.3333e-6;
 const OLD = vec3f(1.0, 0.79, 0.54);
 const YOUNG = vec3f(0.66, 0.80, 1.0);
 const HII = vec3f(1.0, 0.28, 0.42);
+const RBAR = 0.3;      // a bar's half-length, in galaxy radii (the Milky Way's: about 4 kpc of 13.4)
 // emission (rgb, luminosity per unit volume for a galaxy of unit radius and unit luminosity) and dust (a) at q.
 // Fractal noise for structure, five octaves from about a thirteenth of the radius down. Each octave is used only
 // where it can be seen for what it is: not so close to the camera (t, in radii) that one cell spans the sky, and not
@@ -89,10 +90,14 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   // away from the axes)
   let wd = max(detail, p.wob);
   if (wd > 0.0) { wob = (vnoise(vec3f(q.x * 1.9 + q.y * 1.6, q.y * 1.9 - q.x * 1.6, 0.37) + sd * 1.3) - 0.5) * 3.0 * wd; }
-  let ph = p.arms * (th - log(max(r, 0.02)) * p.pitch) + p.phase + wob;
+  // A barred galaxy's arms spring from the ends of its bar: their phase is set so that an arm's crest passes
+  // through each end (the bar lies at half the phase angle, and reaches RBAR), and they are held off inside it.
+  var barOff = 0.0; var r0 = 0.04; var r1 = 0.22;
+  if (p.bar > 0.0) { barOff = -(p.arms * (p.phase * 0.5 * p.wind - log(RBAR) * p.pitch) + p.phase); r0 = RBAR * 0.7; r1 = RBAR * 1.2; }
+  let ph = p.arms * (th - log(max(r, 0.02)) * p.pitch) + p.phase + barOff + wob;
   let c = 0.5 + 0.5 * cos(ph);
   let c2 = 0.5 + 0.5 * cos(2.0 * ph + 1.3 - wob * 1.6);          // spurs and secondary arms at twice the count
-  let inner = smoothstep(0.04, 0.22, r) * (1.0 - 0.6 * smoothstep(0.8, 1.4, r));     // arms calm down toward the rim
+  let inner = smoothstep(r0, r1, r) * (1.0 - 0.6 * smoothstep(0.8, 1.4, r));     // arms calm down toward the rim
   let c4 = c * c * c * c;
   let arm = c4 * 2.05 + c2 * c2 * 1.17;                         // main arms + spurs; mean 1 around the circle
   if (detail > 0.0) { let n = galNoise(qn, sd, t, foot); n1 = n.x; n2 = n.y; nc = n.z; nf = n.w; }
@@ -102,11 +107,19 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   // ... and the whole disc is mottled with star clouds a few hundred parsecs across
   let discE = disc * mix(1.0, arm * knot, p.armC * inner) * clumps * mix(1.0, clamp(0.2 + 0.9 * nf + 0.7 * nc, 0.2, 2.2), detail);
   let fy = clamp(c4 * p.armC * inner * 0.95 + p.clump * 0.45 - 0.1, 0.0, 1.0);
-  var col = OLD * (bul + thick) + discE * mix(OLD * 0.95, YOUNG, fy);
+  // Inside a bar's reach the disc's stars are swept onto it: the bar is bright and the space either side of it dim
+  var swept = 1.0; var xb = vec2f(0.0); let tidy = 1.0 - smoothstep(0.45, 0.85, p.clump);
+  if (p.bar > 0.0) {
+    let a = p.phase * 0.5; xb = vec2f(q.x * cos(a) + q.y * sin(a), -q.x * sin(a) + q.y * cos(a));
+    // (not in the ragged late types and irregulars, whose bars are loose and whose discs are all clumps)
+    let inBar = (1.0 - smoothstep(0.8 * RBAR, 1.25 * RBAR, r)) * min(p.bar, 1.0) * tidy;
+    swept = mix(1.0, 0.3 + 2.2 * exp(-(xb.y * xb.y) / 0.0028), inBar);
+  }
+  var col = OLD * (bul + thick * swept) + discE * swept * mix(OLD * 0.95, YOUNG, fy);
   col += HII * disc * smoothstep(0.62, 0.8, n2) * arm * inner * (p.armC + p.clump * 0.6) * 1.5 * detail;
   if (p.bar > 0.0) {
-    let a = p.phase * 0.5; let xb = vec2f(q.x * cos(a) + q.y * sin(a), -q.x * sin(a) + q.y * cos(a));
-    col += OLD * p.bar * (1.0 - p.fb) * 6.5 * exp(-(xb.x * xb.x) / 0.03 - (xb.y * xb.y) / 0.0028 - q.z * q.z / 0.003);
+    let wy = mix(0.012, 0.0024, tidy);       // a loose, fat bar in an irregular
+    col += OLD * p.bar * (1.0 - p.fb) * mix(1.0, 4.0, tidy) * exp(-(xb.x * xb.x) / (0.6 * RBAR * RBAR) - (xb.y * xb.y) / wy - q.z * q.z / 0.003);
   }
   let cd = 0.5 + 0.5 * cos(ph + 0.85);
   // dust: a thin, patchy layer. Its mid-plane wanders and its density comes in clouds, so that seen edge-on (or from
