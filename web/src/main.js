@@ -349,16 +349,26 @@ async function main() {
   // The clock. It starts at the present, running at the true rate; the buttons step through faster rates (and
   // backwards), pause it, or bring it back to now. Only the Sun's family moves: the stars are too far to show it.
   // Rates, in seconds of the clock per second. The single arrows go one small step along the whole ladder (through
-  // zero into reverse); the double arrows jump to the next whole unit (second, minute, hour, day, month, year).
-  const MAG = [1, 10, 60, 300, 900, 3600, 10800, 21600, 43200, 86400, 259200, 604800, 1209600, 2592000, 7776000, 15552000, 31557600];
-  const MAG_NAME = ['real time', '10 s/s', '1 min/s', '5 min/s', '15 min/s', '1 hour/s', '3 hours/s', '6 hours/s', '12 hours/s', '1 day/s', '3 days/s', '1 week/s', '2 weeks/s', '1 month/s', '3 months/s', '6 months/s', '1 year/s'];
-  const UNIT = new Set([1, 60, 3600, 86400, 2592000, 31557600]);
+  // zero into reverse); the double arrows jump to the next whole unit (second, minute, hour, day, month, year,
+  // decade, century). The planets' elements are fitted to 1800-2050: outside it the date is marked as approximate,
+  // and the clock stops 10,000 years either side of 2000, past which the straight-line rates mean little.
+  const MAG = [1, 10, 60, 300, 900, 3600, 10800, 21600, 43200, 86400, 259200, 604800, 1209600, 2592000, 7776000, 15552000, 31557600, 94672800, 315576000, 946728000, 3155760000];
+  const MAG_NAME = ['real time', '10 s/s', '1 min/s', '5 min/s', '15 min/s', '1 hour/s', '3 hours/s', '6 hours/s', '12 hours/s', '1 day/s', '3 days/s', '1 week/s', '2 weeks/s', '1 month/s', '3 months/s', '6 months/s', '1 year/s', '3 years/s', '10 years/s', '30 years/s', '100 years/s'];
+  const UNIT = new Set([1, 60, 3600, 86400, 2592000, 31557600, 315576000, 3155760000]);
   const RATES = [...MAG.map((m) => -m).reverse(), ...MAG], REAL = MAG.length, PAUSE = -1;
   const rateName = (i) => (i === PAUSE ? 'paused' : i >= REAL ? MAG_NAME[i - REAL] : i === REAL - 1 ? 'real time, backwards' : '\u2212' + MAG_NAME[REAL - 1 - i]);
+  const JD_SPAN = 3652500, FIT0 = 2378496.5, FIT1 = 2470172.5;   // 10,000 years; 1800 and 2051, the span the elements are fitted to
+  // the date: to the minute inside the fitted span, and marked approximate outside it (to the day, then the year)
+  const clockText = (j) => {
+    const d = new Date((j - 2440587.5) * 86400000); if (!isFinite(d)) return '';
+    if (j >= FIT0 && j < FIT1) return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+    const y = d.getUTCFullYear();
+    return '\u2248 ' + (y >= 1000 && y <= 9999 ? d.toISOString().slice(0, 10) : y > 0 ? y + ' AD' : (1 - y) + ' BC');
+  };
   let simJd = jd, rateI = REAL, lastRun = REAL, clockShown = '', clockAt = 0;
   function setRate(i) { rateI = i === PAUSE ? PAUSE : Math.max(0, Math.min(RATES.length - 1, i)); if (rateI !== PAUSE) lastRun = rateI; $('tcr').textContent = rateName(rateI); $('tcp').innerHTML = rateI === PAUSE ? '&#9654;' : '&#10074;&#10074;'; }
   // a step from paused starts from the rate it was paused at
-  const stepRate = (d, unit) => { let i = (rateI === PAUSE ? lastRun : rateI) + d; if (unit) while (i > 0 && i < RATES.length - 1 && !UNIT.has(Math.abs(RATES[i]))) i += d; setRate(i); };
+  const stepRate = (d, unit) => { let i = (rateI === PAUSE ? lastRun : rateI) + d; if (unit) while (i > 0 && i < RATES.length - 1 && !UNIT.has(Math.abs(RATES[i]))) i += d; setRate(Math.max(0, Math.min(RATES.length - 1, i))); };   // clamped here: -1 would read as pause
   const togglePause = () => setRate(rateI === PAUSE ? lastRun : PAUSE);
   $('tcs').onclick = () => stepRate(-1, false); $('tcf').onclick = () => stepRate(1, false); $('tcss').onclick = () => stepRate(-1, true); $('tcff').onclick = () => stepRate(1, true); $('tcp').onclick = togglePause;
   const clockNow = () => { simJd = jdNow(); setRate(REAL); clockAt = 0; flash('The present'); };
@@ -371,6 +381,7 @@ async function main() {
     const el = clockAt ? (now - clockAt) / 1000 : 0; clockAt = now;
     if (rateI === PAUSE || state.frozen) return;
     simJd += (rateI === REAL ? el : Math.min(el, 1)) * RATES[rateI] / 86400;
+    if (Math.abs(simJd - 2451545) > JD_SPAN) { simJd = 2451545 + Math.sign(simJd - 2451545) * JD_SPAN; setRate(PAUSE); flash('The clock ends here: the orbits are not known this far out'); }
     const cx = cam.p[0], cy = cam.p[1], cz = cam.p[2];
     bodies.setTime(simJd); nightStale = true;
     rode[0] += cam.p[0] - cx; rode[1] += cam.p[1] - cy; rode[2] += cam.p[2] - cz;   // carried by a planet: not the camera's own travel
@@ -381,7 +392,7 @@ async function main() {
       if (target.on && target.row === r) { target.x = x; target.y = y; target.z = z; const tl = labels.items[tgtLabel]; tl.x = x; tl.y = y; tl.z = z; }
       if (going === r && flight.goto) retarget(x, y, z);
     }
-    const d = new Date((simJd - 2440587.5) * 86400000), text = isFinite(d) ? d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
+    const text = clockText(simJd);
     if (text !== clockShown) $('tcd').textContent = clockShown = text;
   }
   $('tbx').onclick = () => { cancelGoto(); pick(0, 0, 0); };
