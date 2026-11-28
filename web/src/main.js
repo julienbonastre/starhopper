@@ -116,6 +116,7 @@ async function main() {
   labels.occluder(bodies.hides);
   place(0, bodies.night());
   // the picture comes first: figures and names are off until asked for
+  const exoPlanets = new Map(); let exoMethods = [];      // a host's search row -> its planets; how each was found
   const show = { lines: false, names: false, proc: true, sound: true, exo: false, trails: true, capture: false };
   const labelLimit = { star: 0, con: 0, body: 0, deep: 0, galaxy: 0, target: 99 };
   const kindGain = { star: 1, con: 1, body: 1, deep: 1, galaxy: 1, target: 1 };
@@ -320,7 +321,7 @@ async function main() {
   const infoEl = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
   function showFacts(r) {
     const cd = Math.hypot(r[2] - cam.p[0], r[3] - cam.p[1], r[4] - cam.p[2]), ed = Math.hypot(r[2] - bodies.pos(3, 0), r[3] - bodies.pos(3, 1), r[4] - bodies.pos(3, 2));
-    const f = facts(r, cd, ed);
+    const f = facts(r, cd, ed, exoPlanets.get(r), exoMethods);
     $('inff').replaceChildren(...f.facts.flatMap(([k, v]) => [infoEl('dt', k), infoEl('dd', v)]));
     $('infl').textContent = f.line; $('infl').hidden = !f.line;
     infoAt = performance.now();
@@ -438,7 +439,8 @@ async function main() {
     for (let i = 0; i < deep.count; i++) if (deep.labelled(i)) labels.add(deep.name(i), 'deep', deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.absmag(i) + 2, Infinity, deep.radius(i) * 1.2, 0, deep.radius(i));
     for (let i = 0; i < deep.count; i++) index.push([deep.name(i).toLowerCase(), deep.name(i), deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.radius(i) * 2.6, deep.absmag(i), 3, deep.radius(i)]);
     // (a few hosts are filed under another name than their planets carry, Kepler-90 under KOI-351: both are searchable)
-    for (const h of exo.hosts) for (const n of [h[0], ...(h[5] ? h[5].split(',') : [])]) index.push([n.trim().toLowerCase(), n.trim() + (h[4] > 1 ? ', ' + h[4] + ' planets' : ', 1 planet'), h[1], h[2], h[3], 0.0004, 30, 0, 0]);
+    exoMethods = exo.methods || [];
+    exo.hosts.forEach((h, k) => { for (const n of [h[0], ...(h[5] ? h[5].split(',') : [])]) { const row = [n.trim().toLowerCase(), n.trim() + (h[4] > 1 ? ', ' + h[4] + ' planets' : ', 1 planet'), h[1], h[2], h[3], 0.0004, 30, 0, 0]; index.push(row); if (exo.planets) exoPlanets.set(row, exo.planets[k]); } });
     // "Inside the Orion nebula" goes where the catalogue puts it: a little in from the near edge, looking through the heart
     { const i = deep.find('Great Orion Nebula'); if (i >= 0) { const c = [deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2)], n = Math.hypot(...c), k = 1 - deep.radius(i) * 0.55 / n; place(3, { p: [c[0] * k, c[1] * k, c[2] * k], at: c, up: [0, 0, 1] }); } }
   });
