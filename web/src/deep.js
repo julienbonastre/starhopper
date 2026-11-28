@@ -138,7 +138,7 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
       }
     }
   }
-  return vec4f(col, 1.0);
+  return vec4f(col, 0.0);   // alpha: starlight for the volume target's grain; a nebula adds none
 }`;
 
 // brightness when the catalogue gives no magnitude: a typical surface brightness for the type, so luminosity scales

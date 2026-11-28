@@ -24,9 +24,9 @@ const WARM = vec3f(1.0, 0.80, 0.58);      // cluster cores: old, red ones
   let d = normalize(G.right * i.ndc.x * G.aspect / G.focal + G.up * i.ndc.y / G.focal + G.fwd);
   // the grid spans -1..1; the survey is a ball inside it
   let b = dot(W.cam, d); let c = dot(W.cam, W.cam) - 0.93; let disc = b * b - c;
-  if (disc <= 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  if (disc <= 0.0) { return vec4f(0.0); }
   let sq = sqrt(disc); let t0 = max(-b - sq, 0.0); let t1 = min(-b + sq, t0 + 1.6);
-  if (t1 <= t0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  if (t1 <= t0) { return vec4f(0.0); }
   const N = 28.0;
   let dt = (t1 - t0) / N; let jit = hash(i.pos.xy);
   var acc = vec3f(0.0);
@@ -38,7 +38,7 @@ const WARM = vec3f(1.0, 0.80, 0.58);      // cluster cores: old, red ones
     // what is near counts for more, so the strands in front stand clear of the haze of everything behind them
     acc += mix(COOL, WARM, smoothstep(0.25, 0.8, v)) * (v2 * v * 1.6 + v2 * v2 * 1.2) * exp(-(t - t0) * 1.8) * smoothstep(0.03, 0.22, t);
   }
-  return vec4f(acc * dt * W.gain * G.proc, 1.0);
+  return vec4f(acc * dt * W.gain * G.proc, 0.0);   // alpha 0: no starlight for the grain
 }`;
 
 export async function initWeb(gpu, globalsBuf, base) {
