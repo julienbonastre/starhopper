@@ -138,12 +138,14 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
       }
     }
   }
-  return vec4f(col, 1.0);
+  return vec4f(col, 0.0);   // alpha: starlight for the volume target's grain; a nebula adds none
 }`;
 
 // brightness when the catalogue gives no magnitude: a typical surface brightness for the type, so luminosity scales
 // with area (absolute magnitude at a reference radius in parsecs)
-const DEFAULT = [[-2.5, 3], [-7, 20], [-3.5, 8], [-0.5, 0.2], [-4, 10], [-3, 5], [-2, 2], [-0.5, 5], [0, 1], [-3, 10]];
+// (Reflection nebulae: an uncatalogued one is a faint one. At the surface brightness of the bright ones the Witch
+// Head, 3 degrees across, came out brighter than the Orion Nebula; it is three magnitudes down from that.)
+const DEFAULT = [[-2.5, 3], [-7, 20], [-3.5, 8], [-0.5, 0.2], [-4, 10], [-3, 5], [1, 2], [-0.5, 5], [0, 1], [-3, 10]];
 
 export async function initDeep(gpu, globalsBuf, base, noise) {
   const { device, queue } = gpu;
@@ -155,10 +157,12 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
   // everything in the Pleiades, and a few famous cases by name. The other plain nebulae are emission nebulae.
   const pl = objs.find((o) => o[0] === 'Pleiades'), REFL = /^(rho Oph|Iris|Witch Head|Merope|Maia)/;
   for (const o of objs) if ((o[2] === 4 || o[2] === 5 || o[2] === 7) && (REFL.test(o[0]) || (pl && Math.hypot(o[3] - pl[3], o[4] - pl[4], o[5] - pl[5]) < 12))) o[2] = 6;
+  // the Pleiades' own nebulosity is lit by its bright B stars at close range and is among the brightest there is
+  const lit = new Set(pl ? objs.filter((o) => o[2] === 6 && Math.hypot(o[3] - pl[3], o[4] - pl[4], o[5] - pl[5]) < 12) : []);
   const pos = new Float64Array(N * 3), rad = new Float32Array(N), lum = new Float32Array(N), kind = new Uint8Array(N), seed = new Float32Array(N), absmag = new Float32Array(N);
   objs.forEach((o, i) => {
     pos[i * 3] = o[3]; pos[i * 3 + 1] = o[4]; pos[i * 3 + 2] = o[5]; rad[i] = o[6]; kind[i] = o[2]; seed[i] = (o[8] % 997) * 0.731;
-    const d = Math.hypot(o[3], o[4], o[5]), def = DEFAULT[o[2]];
+    const d = Math.hypot(o[3], o[4], o[5]), def = lit.has(o) ? [-2, 2] : DEFAULT[o[2]];
     absmag[i] = o[7] !== null ? o[7] - 5 * Math.log10(Math.max(d, 1) / 10) : def[0] - 5 * Math.log10(o[6] / def[1]);
     lum[i] = Math.pow(10, -0.4 * absmag[i]) * 100 / (o[6] * o[6]);
   });

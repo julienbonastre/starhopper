@@ -46,7 +46,7 @@ The target bar's **i** button (`I`) opens a card about the target: what the cata
 Procedural, and hidden by `P`:
 
 - The shapes of galaxies (spiral, elliptical or irregular from the catalogued type, size and tilt) and of nebulae.
-- The Milky Way's diffuse light and dust, and individual "fill" stars where the catalogue is incomplete.
+- The Milky Way's diffuse light and dust, and individual "fill" stars where the catalogue is incomplete. From inside a galaxy, or close to one, about a third of that diffuse light is drawn as star grain: faint dots fixed on the sky, standing for stars too faint to list. None of them is a catalogued star.
 - Galaxies beyond the survey limit and behind the plane of the Milky Way: a statistical continuation of the web.
 - The glow of the cosmic web: the survey's galaxies counted into a 128-cell density grid (4 Mpc cells, corrected for the survey thinning with distance) and drawn as faint light, megaparsecs from any galaxy.
 - The Earth's clouds (the Blue Marble is a cloud-free mosaic), Saturn's ring detail, and fine grain on the Moon and rocky planets closer than their maps resolve.
