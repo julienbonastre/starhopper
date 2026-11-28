@@ -19,7 +19,8 @@ fn vnoise(p: vec3f) -> f32 {
 const NOISE_STUB = /*wgsl*/`fn vnoise(p: vec3f) -> f32 { return 0.5; }
 `;
 const MODEL = /*wgsl*/`
-struct GalP { fb: f32, rb: f32, h: f32, hz: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32 }
+const THIN = 0.74;
+struct GalP { fb: f32, rb: f32, h: f32, hz: f32, hzt: f32, col: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32, wob: f32 }
 // Hubble sequence: 0 E, 1 S0, 2 Sa, 3 Sab, 4 Sb, 5 Sbc, 6 Sc, 7 Scd, 8 Sd/Sm, 9 Irr
 const FB = array<f32, 10>(1.0, 0.55, 0.42, 0.34, 0.26, 0.18, 0.12, 0.08, 0.04, 0.0);
 const PITCH = array<f32, 10>(9.0, 9.0, 9.0, 11.0, 14.0, 17.0, 20.0, 24.0, 28.0, 30.0);
@@ -31,12 +32,18 @@ fn galParams(t: u32, flat: f32, seed: u32) -> GalP {
   p.fb = FB[b]; p.armC = ARMC[b]; p.clump = CLUMP[b];
   p.rb = select(0.045 + 0.12 * p.fb, 0.17, b == 0u);
   p.h = 0.27; p.hz = select(0.022, 0.1, b == 9u); if (b == 1u) { p.hz = 0.035; }
+  // A second, thicker disc of old stars (three times the height, a quarter of the light), as the Milky Way and most
+  // spirals have: it is what gives an edge-on disc a body instead of a ruled line. Irregulars are thick already.
+  // col: the disc's column through the mid-plane, in units of (mid-plane density x 2 hz), for the thin-sheet views.
+  p.hzt = p.hz * select(3.0, 1.0, b == 9u);
+  p.col = 1.0 / (THIN + (1.0 - THIN) * p.hz / p.hzt);
   p.pitch = 1.0 / tan(radians(PITCH[b]));
   p.arms = select(2.0, 4.0, ((seed >> 3u) & 3u) == 0u && b >= 5u);
   p.bar = f32((t >> 4u) & 3u) * select(1.0, 0.5, ((t >> 4u) & 3u) == 2u);
   p.qz = flat;
   p.wind = select(-1.0, 1.0, (seed & 2u) != 0u);
   p.phase = f32((seed >> 8u) & 255u) * 0.0246;
+  p.wob = 0.0;                                   // arm wander where there is no fine detail yet (the sprite sets it)
   return p;
 }
 // Surface brightness is shown as the flux falling on one pixel of a reference view (1000 px tall, 60 degrees), so the
@@ -64,19 +71,24 @@ fn galNoise(q: vec3f, sd: f32, t: f32, foot: f32) -> vec4f {
 // detail 0 skips the noise (used by the impostor's bulge-only path and by low settings).
 // qn: where the noise is looked up (the volume march keeps it on unjittered shells, so cloud detail finer than a
 // step survives; everything smooth uses the jittered q)
-fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32) -> vec4f {
+// wide: 1 in the volume march, where a dust layer thinner than a pixel is spread over the pixel (same column), so a
+// distant edge-on lane is a soft dark band and not a row of specks; 0 where the mid-plane value itself is wanted.
+fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32, wide: f32) -> vec4f {
   let r2 = dot(q.xy, q.xy); let r = sqrt(r2);
   let s2 = r2 + q.z * q.z / (p.qz * p.qz);
   let bul = p.fb / (9.8696 * p.qz * p.rb * p.rb * p.rb) * pow(1.0 + s2 / (p.rb * p.rb), -2.0) * (1.0 - smoothstep(1.0, 1.7, sqrt(s2)));
   if (p.fb >= 0.999) { return vec4f(OLD * bul, 0.0); }
   let az = abs(q.z);
-  let disc = (1.0 - p.fb) / (12.566 * p.h * p.h * p.hz) * exp(-r / p.h - az / p.hz) * (1.0 - smoothstep(0.75, 1.65, r));
-  if (disc < 1e-4 && bul < 1e-4) { return vec4f(0.0); }
+  let rad = (1.0 - p.fb) / (12.566 * p.h * p.h) * exp(-r / p.h) * (1.0 - smoothstep(0.75, 1.65, r));
+  let disc = rad * THIN / p.hz * exp(-az / p.hz);                       // the thin disc: arms, young stars, gas
+  let thick = rad * (1.0 - THIN) / p.hzt * exp(-az / p.hzt);            // the thick disc: old stars, featureless
+  if (disc + thick < 1e-4 && bul < 1e-4) { return vec4f(0.0); }
   let th = atan2(q.y, q.x) * p.wind;
   var n1 = 0.5; var n2 = 0.5; var nf = 0.5; var nc = 0.5; var wob = 0.0;
   // real arms are not ruled spirals: a slow wander in phase bends, forks and breaks them (on a lattice turned
   // away from the axes)
-  if (detail > 0.0) { wob = (vnoise(vec3f(q.x * 1.9 + q.y * 1.6, q.y * 1.9 - q.x * 1.6, 0.37) + sd * 1.3) - 0.5) * 3.0 * detail; }
+  let wd = max(detail, p.wob);
+  if (wd > 0.0) { wob = (vnoise(vec3f(q.x * 1.9 + q.y * 1.6, q.y * 1.9 - q.x * 1.6, 0.37) + sd * 1.3) - 0.5) * 3.0 * wd; }
   let ph = p.arms * (th - log(max(r, 0.02)) * p.pitch) + p.phase + wob;
   let c = 0.5 + 0.5 * cos(ph);
   let c2 = 0.5 + 0.5 * cos(2.0 * ph + 1.3 - wob * 1.6);          // spurs and secondary arms at twice the count
@@ -90,7 +102,7 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   // ... and the whole disc is mottled with star clouds a few hundred parsecs across
   let discE = disc * mix(1.0, arm * knot, p.armC * inner) * clumps * mix(1.0, clamp(0.2 + 0.9 * nf + 0.7 * nc, 0.2, 2.2), detail);
   let fy = clamp(c4 * p.armC * inner * 0.95 + p.clump * 0.45 - 0.1, 0.0, 1.0);
-  var col = OLD * bul + discE * mix(OLD * 0.95, YOUNG, fy);
+  var col = OLD * (bul + thick) + discE * mix(OLD * 0.95, YOUNG, fy);
   col += HII * disc * smoothstep(0.62, 0.8, n2) * arm * inner * (p.armC + p.clump * 0.6) * 1.5 * detail;
   if (p.bar > 0.0) {
     let a = p.phase * 0.5; let xb = vec2f(q.x * cos(a) + q.y * sin(a), -q.x * sin(a) + q.y * cos(a));
@@ -100,8 +112,9 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   // dust: a thin, patchy layer. Its mid-plane wanders and its density comes in clouds, so that seen edge-on (or from
   // inside) the lane breaks up into rifts and windows instead of one ruled line.
   let zd = abs(q.z + (n1 - 0.5) * p.hz * 1.3 * detail);
+  let hd0 = p.hz * 0.32; let hd = max(hd0, foot * 1.6 * wide);
   let cloud = mix(1.0, 5.0 * smoothstep(0.46, 0.64, nf * 0.45 + nc * 0.55), detail);
-  let dust = (1.0 - p.fb) * exp(-r / (p.h * 1.5) - zd / (p.hz * 0.32)) * (0.2 + 2.4 * cd * cd * cd * cd * inner * p.armC + p.clump) * 1.9 * cloud * (1.0 - smoothstep(1.0, 1.5, r));
+  let dust = (1.0 - p.fb) * hd0 / hd * exp(-r / (p.h * 1.5) - zd / hd) * (0.2 + 2.4 * cd * cd * cd * cd * inner * p.armC + p.clump) * 1.9 * cloud * (1.0 - smoothstep(1.0, 1.5, r));
   return vec4f(col, dust);
 }
 `;
@@ -150,7 +163,7 @@ fn bvColour(bv: f32) -> vec3f {
   let P = galParams(v.id.x, v.flat, v.id.y);
   let w = rel - v.c;
   let qf = vec3f(dot(w, v.ax), dot(w, v.ay), dot(w, v.n)) / v.R;
-  let e = galEmit(qf, qf, P, 0.0, 0.0, 0.0, 1.0);
+  let e = galEmit(qf, qf, P, 0.0, 0.0, 0.0, 1.0, 0.0);
   let rho = dot(e.rgb, vec3f(0.33)) * v.lum / v.R / 0.02296;
   if (u2.x >= F.expect * rho) { return o; }
   var absmag = F.mag + (u2.y - 0.5) * 3.0;
@@ -249,7 +262,7 @@ struct VO {
     let R = i.prm.x;
     let omega = OMEGA;
     // disc: thin-sheet column where the ray crosses the mid-plane (tilt clamped so edge-on discs keep a thickness)
-    var k = dot(d, n); let ka = max(abs(k), 0.12); k = select(-ka, ka, k >= 0.0);
+    var k = dot(d, n); let ka = max(abs(k), 0.07); k = select(-ka, ka, k >= 0.0);
     let t = dot(i.c, n) / k;
     let hit = (d * t - i.c) / R;
     // spheroid: projected onto the sky plane through the centre
@@ -264,31 +277,40 @@ struct VO {
       // face-on basis in the disc plane
       let ax = normalize(cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.x) > 0.7)));
       let ay = cross(n, ax);
-      var Ps = P; Ps.armC *= smoothstep(10.0, 60.0, i.prm.w);
+      // A small galaxy is a smooth disc with a hint of arms: full-contrast arms with none of the fine structure that
+      // breaks them up read as a drawn spiral. The arms come in with size, already bent and uneven (wob).
+      var Ps = P; Ps.armC *= 0.35 + 0.65 * smoothstep(40.0, 170.0, i.prm.w); Ps.armC *= smoothstep(10.0, 40.0, i.prm.w); Ps.wob = smoothstep(12.0, 45.0, i.prm.w);
       let sd = f32(i.id.y & 1023u); let detail = smoothstep(45.0, 220.0, i.prm.w); let foot = 1.0 / (i.prm.w * G.pxScale);
       // Seen nearly edge-on, a sheet has no thickness to show and the clamped tilt would smear the disc into a
       // striped band. There the ray is taken at its closest pass by the centre instead: the disc's light at that
-      // point in space, times the length of the path through the disc. The two views are blended by tilt.
-      let wE = 1.0 - smoothstep(0.12, 0.35, abs(dot(d, n)));
+      // point in space, times the length of the path through the disc. The two views are blended by tilt, and the
+      // edge-on one is kept to the last few degrees: a disc ten degrees from edge-on is already a clear ellipse.
+      // (The sheet's detail is filtered by the pixel's footprint on the plane, which a low tilt stretches.)
+      let wE = 1.0 - smoothstep(0.06, 0.15, abs(dot(d, n)));
       if (wE < 1.0 && t > 0.0) {
         let q = vec3f(dot(hit, ax), dot(hit, ay), 0.0);
         // fine structure comes in gradually with size, so a small galaxy is a smooth smudge and never a few noise cells
-        let v = galEmit(q, q, Ps, sd, detail, 10.0, foot);
+        let v = galEmit(q, q, Ps, sd, detail, 10.0, foot / ka, 0.0);
         // the bulge's share of v, exactly as galEmit adds it (outer cut included: without it the difference goes
         // negative past r = 1 and the disc ends in a hard edge)
         let rq = dot(q.xy, q.xy);
         let spher = OLD * P.fb / (9.8696 * P.qz * P.rb * P.rb * P.rb) * pow(1.0 + rq / (P.rb * P.rb), -2.0) * (1.0 - smoothstep(1.0, 1.7, sqrt(rq)));
-        em += (1.0 - wE) * max(v.rgb - spher, vec3f(0.0)) * 2.0 * P.hz / ka * exp(-v.a * 12.0 * P.hz / ka);
+        em += (1.0 - wE) * max(v.rgb - spher, vec3f(0.0)) * 2.0 * P.hz * P.col / ka * exp(-v.a * 12.0 * P.hz / ka);
       }
       if (wE > 0.0) {
         let qe = vec3f(dot(off, ax), dot(off, ay), dot(off, n));
         var Pe = Ps; Pe.armC *= 0.3;                                         // arms wash out along the line of sight
-        let v = galEmit(qe, qe, Pe, sd, detail * 0.5, 10.0, foot);
+        let v = galEmit(qe, qe, Pe, sd, detail * 0.5, 10.0, foot, 1.0);
         let s2 = dot(qe.xy, qe.xy) + qe.z * qe.z / (P.qz * P.qz);
         let spher = OLD * P.fb / (9.8696 * P.qz * P.rb * P.rb * P.rb) * pow(1.0 + s2 / (P.rb * P.rb), -2.0) * (1.0 - smoothstep(1.0, 1.7, sqrt(s2)));
         // path through an exponential disc passing a distance b from the centre: 2 b K1(b / h), near enough
         let bb = length(qe.xy); let path = 2.0 * P.h * sqrt(1.0 + 1.2 * bb / P.h);
-        em += wE * max(v.rgb - spher, vec3f(0.0)) * path * exp(-v.a * 3.0 * path);
+        // dust and stars are mixed along the path, so the light that gets out is the column times (1 - e^-tau) / tau:
+        // deep in the lane only the near edge of the disc shows. (90: set by eye to match the volume march's lane.)
+        let tau = max(v.a * 90.0 * path, 1e-3);
+        // the bulge sits behind the near half of the lane
+        em *= mix(1.0, 0.06 + 0.94 * exp(-0.5 * tau), wE);
+        em += wE * max(v.rgb - spher, vec3f(0.0)) * path * (1.0 - exp(-tau)) / tau;
       }
     }
     col += em * i.prm.y * omega * i.prm.z;
@@ -313,7 +335,7 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
   let d = normalize(G.right * i.ndc.x * G.aspect / G.focal + G.up * i.ndc.y / G.focal + G.fwd);
   let omega = OMEGA;
   let jit = ign(i.pos.xy);
-  var sum = vec3f(0.0);
+  var sum = vec3f(0.0); var stars = vec3f(0.0);
   let nv = u32(V.count);
   for (var g = 0u; g < nv; g++) {
     let v = V.v[g];
@@ -331,7 +353,7 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     let rd = vec3f(dot(d, v.ax), dot(d, v.ay), dot(d, v.n));
     // discs: only the slab around the mid-plane (and the central bulge) holds anything worth sampling
     if (P.fb < 0.999) {
-      let zs = max(P.hz * 7.0, P.rb * 2.2 * P.qz * step(0.01, P.fb) + 0.02);
+      let zs = max(max(P.hz * 7.0, P.hzt * 2.8), P.rb * 2.2 * P.qz * step(0.01, P.fb) + 0.02);
       if (abs(rd.z) > 1e-5) {
         let ta = (-zs - ro.z) / rd.z; let tb = (zs - ro.z) / rd.z;
         t0 = max(t0, min(ta, tb)); t1 = min(t1, max(ta, tb));
@@ -356,7 +378,7 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
         let tn = t0 + (t1 - t0) * (s + 1.0) / N; t = t0 + (t1 - t0) * (s + jit) / N; dt = tn - prev; prev = tn;
         ts = t0 + (t1 - t0) * (s + 0.5) / N;
       }
-      var e = galEmit(ro + rd * t, ro + rd * ts, P, sd, 1.0, ts, ts * V.pix);
+      var e = galEmit(ro + rd * t, ro + rd * ts, P, sd, 1.0, ts, ts * V.pix, 1.0);
       // the camera's own neighbourhood is left to individual stars (catalogued or fill): the model supplies only
       // the light from farther off, which keeps the sky dark away from the plane
       e = vec4f(e.rgb * smoothstep(0.0, 0.05, t), e.a);
@@ -366,21 +388,56 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
       if (tr < 0.01) { break; }
     }
     sum += acc * v.lum * omega * v.weight;
+    // from inside a galaxy, or close by, its glow is the light of stars that a camera would begin to resolve
+    stars += acc * v.lum * omega * v.weight * (1.0 - smoothstep(1.2, 3.0, length(oc)));
   }
-  return vec4f(sum * G.exposure * G.diffuse * G.proc, 1.0);
+  // alpha: how much of this pixel is such starlight (the blit turns that share into grain)
+  return vec4f(sum * G.exposure * G.diffuse * G.proc, dot(stars, vec3f(0.3333)) * G.exposure * G.diffuse * G.proc);
 }`;
 const BLIT = /*wgsl*/`
-@group(0) @binding(0) var src: texture_2d<f32>;
-@group(0) @binding(1) var smp: sampler;
+${GLOBALS}
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var smp: sampler;
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO { var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o; }
+fn hash3(p: vec3f) -> vec3f {
+  var q = fract(p * vec3f(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33);
+  return fract((q.xxy + q.yxx) * q.zyx);
+}
+// Star grain. A galaxy's glow seen from inside is millions of stars too faint to draw one by one; a camera shows
+// them as grain, not as smooth haze. Part of the glow is gathered into faint dots fixed on the sky (cells on a cube
+// around the camera, a few pixels each, one dot per cell with its own place and brightness), keeping the total.
+// Procedural: the dots are not stars from any catalogue.
+fn dots(uv: vec2f, face: f32, pix: f32, px: f32) -> f32 {
+  let cell = exp2(ceil(log2(pix * px) * 2.0) * 0.5);           // px to 1.4 px pixels, in steps so the pattern holds still
+  let g = uv / cell; let id = floor(g); let h = hash3(vec3f(id, face * 17.0 + 3.0));
+  if (h.z > 0.62) { return 0.0; }
+  let r = length(fract(g) - (0.22 + 0.56 * h.xy)) * cell / pix;   // pixels from this cell's dot
+  let n = cell / pix; let u = h.z / 0.62;
+  return u * u * 3.0 * exp(-r * r / 0.98) * n * n / (3.08 * 0.62);   // more faint than bright (mean 1); sigma 0.7 px
+}
+fn grain(d: vec3f) -> f32 {
+  let a = abs(d); var uv: vec2f; var face: f32;
+  if (a.x >= a.y && a.x >= a.z) { uv = d.yz / a.x; face = select(0.0, 1.0, d.x < 0.0); }
+  else if (a.y >= a.z) { uv = d.xz / a.y; face = select(2.0, 3.0, d.y < 0.0); }
+  else { uv = d.xy / a.z; face = select(4.0, 5.0, d.z < 0.0); }
+  let pix = 2.0 / (G.focal * G.viewport.y);                    // one pixel, in radians
+  // two lattices of different pitch, one turned against the other, each with a third of its cells empty: no grid shows
+  return 0.5 * (dots(uv, face, pix, 2.1) + dots(vec2f(uv.x * 0.857 - uv.y * 0.515, uv.x * 0.515 + uv.y * 0.857), face + 7.0, pix, 2.9));
+}
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   // a wide tent over the reduced-resolution haze: the march's sampling pattern does not survive it
   let t = 1.25 / vec2f(textureDimensions(src));
-  var c = textureSampleLevel(src, smp, i.uv, 0.0).rgb * 0.2;
-  c += (textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0).rgb + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0).rgb
-      + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0).rgb + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0).rgb) * 0.2;
-  return vec4f(c, 1.0);
+  var c = textureSampleLevel(src, smp, i.uv, 0.0) * 0.2;
+  c += (textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0)
+      + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0)) * 0.2;
+  let share = clamp(c.a / max(dot(c.rgb, vec3f(0.3333)), 1e-6), 0.0, 1.0) * 0.34;
+  if (share > 0.01) {
+    let ndc = (i.pos.xy / G.viewport * 2.0 - 1.0) * vec2f(1.0, -1.0);
+    let d = normalize(G.right * ndc.x * G.aspect / G.focal + G.up * ndc.y / G.focal + G.fwd);
+    return vec4f(c.rgb * (1.0 - share + share * grain(d)), 1.0);
+  }
+  return vec4f(c.rgb, 1.0);
 }`;
 
 export async function initGalaxies(gpu, globalsBuf, base, quality) {
@@ -437,8 +494,8 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     const s = quality.volScale;
     volTex = device.createTexture({ size: [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     const view = volTex.createView();
-    volAttach = { colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] };
-    blitBind = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: view }, { binding: 1, resource: smp }] });
+    volAttach = { colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] };
+    blitBind = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: view }, { binding: 2, resource: smp }] });
   }
 
   // the (up to) four galaxies that loom largest: these are ray-marched

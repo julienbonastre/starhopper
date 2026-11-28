@@ -138,12 +138,14 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
       }
     }
   }
-  return vec4f(col, 1.0);
+  return vec4f(col, 0.0);   // alpha: starlight for the volume target's grain; a nebula adds none
 }`;
 
 // brightness when the catalogue gives no magnitude: a typical surface brightness for the type, so luminosity scales
 // with area (absolute magnitude at a reference radius in parsecs)
-const DEFAULT = [[-2.5, 3], [-7, 20], [-3.5, 8], [-0.5, 0.2], [-4, 10], [-3, 5], [-2, 2], [-0.5, 5], [0, 1], [-3, 10]];
+// (Reflection nebulae: an uncatalogued one is a faint one. At the surface brightness of the bright ones the Witch
+// Head, 3 degrees across, came out brighter than the Orion Nebula; it is three magnitudes down from that.)
+const DEFAULT = [[-2.5, 3], [-7, 20], [-3.5, 8], [-0.5, 0.2], [-4, 10], [-3, 5], [1, 2], [-0.5, 5], [0, 1], [-3, 10]];
 
 export async function initDeep(gpu, globalsBuf, base, noise) {
   const { device, queue } = gpu;
@@ -155,10 +157,12 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
   // everything in the Pleiades, and a few famous cases by name. The other plain nebulae are emission nebulae.
   const pl = objs.find((o) => o[0] === 'Pleiades'), REFL = /^(rho Oph|Iris|Witch Head|Merope|Maia)/;
   for (const o of objs) if ((o[2] === 4 || o[2] === 5 || o[2] === 7) && (REFL.test(o[0]) || (pl && Math.hypot(o[3] - pl[3], o[4] - pl[4], o[5] - pl[5]) < 12))) o[2] = 6;
+  // the Pleiades' own nebulosity is lit by its bright B stars at close range and is among the brightest there is
+  const lit = new Set(pl ? objs.filter((o) => o[2] === 6 && Math.hypot(o[3] - pl[3], o[4] - pl[4], o[5] - pl[5]) < 12) : []);
   const pos = new Float64Array(N * 3), rad = new Float32Array(N), lum = new Float32Array(N), kind = new Uint8Array(N), seed = new Float32Array(N), absmag = new Float32Array(N);
   objs.forEach((o, i) => {
     pos[i * 3] = o[3]; pos[i * 3 + 1] = o[4]; pos[i * 3 + 2] = o[5]; rad[i] = o[6]; kind[i] = o[2]; seed[i] = (o[8] % 997) * 0.731;
-    const d = Math.hypot(o[3], o[4], o[5]), def = DEFAULT[o[2]];
+    const d = Math.hypot(o[3], o[4], o[5]), def = lit.has(o) ? [-2, 2] : DEFAULT[o[2]];
     absmag[i] = o[7] !== null ? o[7] - 5 * Math.log10(Math.max(d, 1) / 10) : def[0] - 5 * Math.log10(o[6] / def[1]);
     lum[i] = Math.pow(10, -0.4 * absmag[i]) * 100 / (o[6] * o[6]);
   });
@@ -201,5 +205,32 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
   function draw(pass) { if (!live) return; pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.setVertexBuffer(0, buf); pass.draw(4, live); }
   function drawBig(pass) { if (!big) return; pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.setVertexBuffer(0, bufBig); pass.draw(4, big); }
   const find = (name) => objs.findIndex((o) => o[0] === name);
-  return { update, draw, drawBig, hasBig: () => big > 0, near, find, count: N, name: (i) => objs[i][0], labelled: (i) => objs[i][1] === 1, pos: (i, a) => pos[i * 3 + a], radius: (i) => rad[i], absmag: (i) => absmag[i], kind: (i) => data.kinds[kind[i]] };
+  // Objects catalogued inside another galaxy (the pipeline gives each its host's distance) all sit at one distance
+  // from the Earth: right from here, but seen from the side they float off the disc on a shell around us. Each is
+  // moved along our line of sight onto its host's disc plane, which keeps its place in our sky. This is the usual
+  // deprojection, an assumption: nothing measures their depth. Globulars are halo objects and stay put, as does
+  // anything whose host is too nearly edge-on for the plane to pin it down. Returns how many were moved.
+  function seat(gal) {
+    let moved = 0;
+    for (let i = 0; i < N; i++) {
+      const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], d = Math.hypot(x, y, z);
+      if (d < 30000 || kind[i] === 1) continue;
+      let host = -1, best = 1.5;
+      for (let g = 0; g < gal.count; g++) {
+        const gx = gal.pos(g, 0), gy = gal.pos(g, 1), gz = gal.pos(g, 2), gd = Math.hypot(gx, gy, gz);
+        if (Math.abs(gd - d) > 0.3 * d) continue;
+        const k = d / gd, off = Math.hypot(x - gx * k, y - gy * k, z - gz * k) / gal.radius(g);   // sky offset in host radii
+        if (off < best) { best = off; host = g; }
+      }
+      if (host < 0) continue;
+      const nx = gal.normal(host, 0), ny = gal.normal(host, 1), nz = gal.normal(host, 2);
+      const dn = (x * nx + y * ny + z * nz) / d; if (Math.abs(dn) < 0.2) continue;
+      const t = (gal.pos(host, 0) * nx + gal.pos(host, 1) * ny + gal.pos(host, 2) * nz) / dn;   // distance to the plane along our line
+      const qx = x / d * t, qy = y / d * t, qz = z / d * t;
+      if (Math.hypot(qx - gal.pos(host, 0), qy - gal.pos(host, 1), qz - gal.pos(host, 2)) > 1.6 * gal.radius(host)) continue;
+      pos[i * 3] = qx; pos[i * 3 + 1] = qy; pos[i * 3 + 2] = qz; moved++;
+    }
+    return moved;
+  }
+  return { seat, update, draw, drawBig, hasBig: () => big > 0, near, find, count: N, name: (i) => objs[i][0], labelled: (i) => objs[i][1] === 1, pos: (i, a) => pos[i * 3 + a], radius: (i) => rad[i], absmag: (i) => absmag[i], kind: (i) => data.kinds[kind[i]] };
 }
