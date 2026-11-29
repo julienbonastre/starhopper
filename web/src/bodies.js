@@ -57,7 +57,10 @@ struct VO {
   if ((peak * (1.0 - smoothstep(${END0}, ${END1}, q)) < 0.0035 && w <= 0.0) || (p.z > 1.0 && sinA < 0.2)) { o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
   if (sinA > 0.2) { o.pos = vec4f(corner, 0.5, 1.0); o.uv = corner * G.viewport; return o; }   // looming: cover the view
   // room for the limb glow or rings, and for the stretch of a sphere's outline toward the edge of a wide view
-  let half = max(rpx + sigma * ${REACH + 0.5} + 1.0, select(0.0, rpx * max(1.7, ex.y * 1.25) + 2.0, w > 0.0));
+  // A wide view stretches everything off the axis: a disc at angle theta from the view axis is sec(theta)^2 longer along the
+  // line outward from the centre of the screen, so the rings' quad grows with 1 + tan(theta)^2, or their far end is cut off.
+  let tn = vec2f(p.x * G.aspect, p.y) / G.focal;
+  let half = max(rpx + sigma * ${REACH + 0.5} + 1.0, select(0.0, rpx * max(1.7, ex.y * 1.25) * (1.0 + dot(tn, tn)) + 2.0, w > 0.0));
   o.pos = vec4f(p.xy + corner * half * 2.0 / G.viewport, 0.5, 1.0);
   o.uv = corner * half;
   return o;
@@ -216,9 +219,11 @@ fn ringProf(r: f32, fw: f32) -> vec4f {
         let t = dot(c, pole) / dn;
         let hit = d * t - c; let rr = length(hit);
         let front = t > 0.0 && (cover == 0.0 || t < b - sqrt(max(1.0 - p2, 0.0)));
-        if (front && rr > i.ring.w && rr < i.psf.z) {
-          let fw = t * 2.0 / (G.focal * G.viewport.y) / max(abs(dn), 0.05);
-          let pr = ringProf(rr, fw);
+        let fw = t * 2.0 / (G.focal * G.viewport.y) / max(abs(dn), 0.05);
+        // the inner and outer edges fade over a pixel, so they are smooth and not a row of steps
+        let edge = clamp((rr - i.ring.w) / fw + 0.5, 0.0, 1.0) * clamp((i.psf.z - rr) / fw + 0.5, 0.0, 1.0);
+        if (front && edge > 0.0) {
+          var pr = ringProf(rr, fw); pr.a *= edge;
           // opacity grows as the ray crosses the ring more obliquely: 1 - exp(-tau / cos), so a slanted view of the A ring
           // hides more of the sky behind it. Shadow takes away the ring's light below, never its opacity.
           let dens = 1.0 - pow(1.0 - min(pr.a, 0.999), 1.0 / max(abs(dn), 0.18));
