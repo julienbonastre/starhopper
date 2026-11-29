@@ -66,7 +66,7 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
       if (t1 > t0) {
         let gas = kind != 6.0 && kind != 11.0;
         var N = select(18.0, 26.0, gas);
-        if (kind == 10.0) { N = 28.0; } else if (kind == 11.0) { N = 32.0; }
+        if (kind == 10.0) { N = 24.0; } else if (kind == 11.0) { N = 32.0; }
         let jit = ign(i.pos.xy);
         var acc = vec3f(0.0); var tr = 1.0;
         var ta = t0; var dt = (t1 - t0) / N;
