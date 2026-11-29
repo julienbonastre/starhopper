@@ -35,3 +35,39 @@ export function drawLattice(pass, n, per, size, fx, fy, fz, f, r, u, tx, ty) {
   }
   return drawn;
 }
+
+// Tiles of points are stored brightest first, and a tile is drawn as a prefix of itself. Which prefix was only ever
+// bounded by the tile's distance, and a tile the camera is in or beside has none: it went to the GPU whole, though from
+// the Earth nine in ten of its stars are too faint to draw and are thrown away by the vertex shader one corner at a
+// time. Here the tile's points are looked at (a few tiles a frame, in turn): the prefix that ends at the last point
+// bright enough to show at magnitude limit lim is all that need be drawn.
+//
+// The answer is kept, with a margin, for as long as it must still hold: lim is taken PREFIX_MARGIN magnitudes fainter
+// than what shows now, and the answer stands while the limit has not risen past it and the camera has not come close
+// enough to the nearest point left out to brighten it by the rest of the margin (prefixHolds). Otherwise the tile is
+// drawn as before until it is looked at again. So the picture is the same, point for point.
+export const PREFIX_MARGIN = 0.75;
+// thr[b]: for a point whose brightness code (its top ten bits: steps of 0.064 magnitudes from -magOff) is b, the square
+// of the distance, in grid units of step parsecs, within which it shows at magnitude lim. Each entry is for the
+// brightest magnitude of its step, so no point is judged fainter than it is.
+export function prefixTable(thr, lim, magOff, step) {
+  for (let b = 0; b < 1024; b++) thr[b] = 10 ** (0.4 * (lim + 5 + magOff - b * 0.064)) / (step * step);
+}
+// a: the tile (x, y, z on the grid and a packed word whose top sixteen bits are the brightness code), n points;
+// cx, cy, cz: the camera on the same grid. Returns the prefix's length; out[0] is the distance (grid units) from the
+// camera to the nearest point beyond it.
+export function scanPrefix(a, n, cx, cy, cz, thr, out) {
+  let last = -1, near = Infinity;
+  for (let k = 0, o = 0; k < n; k++, o += 4) {
+    const dx = a[o] - cx, dy = a[o + 1] - cy, dz = a[o + 2] - cz, d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < thr[a[o + 3] >>> 22]) { last = k; near = Infinity; } else if (d2 < near) near = d2;
+  }
+  out[0] = Math.sqrt(near);
+  return last + 1;
+}
+// Does a prefix found for limit lim still hold, now that the limit is now and the camera has moved by moved, the
+// nearest point left out having been nearest away? (Coming closer by a share s of a point's distance brightens it by
+// -5 log10(1 - s) magnitudes.)
+export function prefixHolds(lim, now, moved, nearest) {
+  return now <= lim && moved <= nearest * (1 - 10 ** ((now - lim) / 5));
+}

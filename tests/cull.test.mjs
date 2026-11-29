@@ -1,7 +1,7 @@
 // Off-screen culling may keep too much; it may never leave out anything that is on screen.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boxInView, drawLattice } from '../web/src/cull.js';
+import { boxInView, drawLattice, prefixTable, scanPrefix, prefixHolds, PREFIX_MARGIN } from '../web/src/cull.js';
 
 let seed = 7; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 // a random camera: forward, right and up, at right angles
@@ -68,4 +68,35 @@ test('the lattice: every cell with a point on screen is drawn, in ordered runs, 
     }
   }
   assert.ok(drawnAll / total < 0.6, `${(100 * drawnAll / total).toFixed(0)}% of the lattice is still drawn on average`);
+});
+
+test('a trimmed tile keeps every point bright enough to show, for as long as the trim is said to hold', () => {
+  const thr = new Float64Array(1024), out = new Float64Array(1);
+  let trimmed = 0, total = 0, held = 0, tries = 0;
+  for (let k = 0; k < 300; k++) {
+    // a tile as the pipeline bakes it: brightest first, places on a grid, brightness in thousandths of a magnitude
+    const n = 200 + Math.floor(rnd() * 3000), magOff = k & 1 ? 20 : 40, step = 10 ** (rnd() * 4 - 4), span = 10 ** (2 + rnd() * 3), a = new Uint32Array(n * 4);
+    const codes = Array.from({ length: n }, () => Math.floor((magOff - 12 + rnd() * 22) * 1000)).sort((x, y) => x - y);
+    for (let i = 0; i < n; i++) { a[i * 4] = 1e6 + rnd() * span; a[i * 4 + 1] = 1e6 + rnd() * span; a[i * 4 + 2] = 1e6 + rnd() * span; a[i * 4 + 3] = (codes[i] << 16 | Math.floor(rnd() * 65536)) >>> 0; }
+    const cam = [1e6 + (rnd() * 3 - 1) * span, 1e6 + (rnd() * 3 - 1) * span, 1e6 + (rnd() * 3 - 1) * span];
+    // a limit that shows a share of the tile from here
+    const mags = (c) => Array.from({ length: n }, (_, i) => codes[i] * 0.001 - magOff + 5 * Math.log10(Math.hypot(a[i * 4] - c[0], a[i * 4 + 1] - c[1], a[i * 4 + 2] - c[2]) * step / 10));
+    const sorted = mags(cam).sort((x, y) => x - y), shows = sorted[Math.floor(rnd() * rnd() * n)], lim = shows + PREFIX_MARGIN;
+    prefixTable(thr, lim, magOff, step);
+    const pre = scanPrefix(a, n, cam[0], cam[1], cam[2], thr, out), nearest = out[0] * step;
+    assert.ok(pre >= 0 && pre <= n);
+    trimmed += pre; total += n;
+    // later: the limit somewhere around what it was, the camera somewhere else
+    for (let j = 0; j < 12; j++) {
+      const now = shows + (rnd() - 0.4) * 1.2, far = nearest === Infinity ? span * step : nearest, mv = far * rnd() * rnd() * 0.5, dir = [rnd() - 0.5, rnd() - 0.5, rnd() - 0.5], dl = Math.hypot(...dir);
+      const c2 = cam.map((v, i) => v + dir[i] / dl * mv / step);
+      tries++;
+      if (!prefixHolds(lim, now, mv, nearest)) continue;
+      held++;
+      const m2 = mags(c2);
+      for (let i = pre; i < n; i++) assert.ok(m2[i] > now, `point ${i} of ${n} shows (magnitude ${m2[i].toFixed(3)} against a limit of ${now.toFixed(3)}) and lies beyond the prefix of ${pre}`);
+    }
+  }
+  assert.ok(trimmed / total < 0.8, `${(100 * trimmed / total).toFixed(0)}% of the points are still drawn`);
+  assert.ok(held / tries > 0.3, `the trim held in only ${(100 * held / tries).toFixed(0)}% of the later frames tried`);
 });

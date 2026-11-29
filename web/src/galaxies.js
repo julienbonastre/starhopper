@@ -603,7 +603,7 @@ ${GLOBALS}
 ${NOISE_TEX}
 ${MODEL}
 struct Vol { c: vec3f, R: f32, ax: vec3f, lum: f32, ay: vec3f, flat: f32, n: vec3f, weight: f32, id: vec4u }
-struct Vols { v: array<Vol, 4>, steps: f32, count: f32, kappa: f32, pix: f32 }
+struct Vols { v: array<Vol, 4>, steps: f32, count: f32, kappa: f32, pix: f32, occ: vec4f }   // occ: direction to the planet that hides part of the view, and the cosine of the hidden cone (2: none)
 @group(0) @binding(1) var<uniform> V: Vols;
 struct VO { @builtin(position) pos: vec4f, @location(0) ndc: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
@@ -613,6 +613,8 @@ struct VO { @builtin(position) pos: vec4f, @location(0) ndc: vec2f }
 fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715)))); }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   let d = normalize(G.right * i.ndc.x * G.aspect / G.focal + G.up * i.ndc.y / G.focal + G.fwd);
+  // behind the planet the camera is close to: its disc is drawn over this pixel later, so nothing marched here would show
+  if (dot(d, V.occ.xyz) > V.occ.w) { return vec4f(0.0); }
   let omega = OMEGA;
   let jit = ign(i.pos.xy);
   var sum = vec3f(0.0); var wall = 0.0;
@@ -725,7 +727,8 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
   const vl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }, { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }, ...noiseL] });
   const vm = device.createShaderModule({ code: VOLUME });
   const volume = device.createRenderPipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [vl] }), vertex: { module: vm, entryPoint: 'vs' }, fragment: { module: vm, entryPoint: 'fs', targets: [{ format: HDR }] } });
-  const volData = new ArrayBuffer(4 * 80 + 16), vf = new Float32Array(volData), vu = new Uint32Array(volData);
+  const volData = new ArrayBuffer(4 * 80 + 32), vf = new Float32Array(volData), vu = new Uint32Array(volData);
+  vf[87] = 2;   // no planet in the way (see occlude)
   const volBuf = device.createBuffer({ size: volData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const vBind = device.createBindGroup({ layout: vl, entries: [{ binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: { buffer: volBuf } }, ...noiseB] });
   const bm = device.createShaderModule({ code: BLIT });
@@ -769,11 +772,13 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
   const far = { on: true };      // (a switch for the tools: far.on = false leaves the far stars out)
   let farOn = false, farCand = 0, farReady = false;
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  let volTex, volAttach, blitBind;
+  let volTex, volAttach, blitBind, volH = 1;
+  // w, h: the size of the volume target itself. It no longer follows the render scale: the frame loop sizes it from
+  // the tier's own resolution and the pacing policy's volume lever, so the glow can be traded without the stars.
   function resize(w, h) {
     volTex?.destroy();
-    const s = quality.volScale;
-    volTex = device.createTexture({ size: [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    volH = Math.max(1, h);
+    volTex = device.createTexture({ size: [Math.max(1, w), Math.max(1, h)], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     const view = volTex.createView();
     volAttach = { colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] };
     blitBind = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 1, resource: view }, { binding: 2, resource: smp }] });
@@ -829,7 +834,7 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
       const x = nVol * 9; volAx[x] = ax; volAx[x + 1] = ay; volAx[x + 2] = az; volAx[x + 3] = bx; volAx[x + 4] = by; volAx[x + 5] = bz; volAx[x + 6] = nx; volAx[x + 7] = ny; volAx[x + 8] = nz;
       nVol++;
     }
-    vf[80] = quality.volSteps; vf[81] = nVol; vf[82] = 46; vf[83] = 2 * Math.tan(cam.fov / 2) / (H * quality.volScale);   // angle of one pixel of the volume target
+    vf[80] = quality.volSteps; vf[81] = nVol; vf[82] = 46; vf[83] = 2 * Math.tan(cam.fov / 2) / volH;   // angle of one pixel of the volume target
     queue.writeBuffer(volBuf, 0, volData);
     // fill stars: hosted by the looming galaxy the camera is in or close to
     let host = -1;
@@ -953,5 +958,13 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
   // fill: fill-star instances submitted in the last frame, of fillAll in the lattice; imp: galaxy impostors
   // far: far-star candidates gone through by the compute pass in the last frame (the stars drawn are a tenth of them)
   const counts = { fill: 0, fillAll: 0, far: 0, imp: N };
-  return { noise: { view: noiseView, sampler: noiseSmp }, stats: () => { counts.fill = fillOn ? fillDrawn : 0; counts.fillAll = fillOn ? fillAll : 0; counts.far = farCand; return counts; }, far, update, drawVolumes, draw, resize, near, normal: (i, a) => f[i * 10 + 5 + a], names: meta.names, count: N, pos, radius: (i) => f[i * 10 + 4], absmag: (i) => (u[i * 10 + 3] >>> 16) * 0.001 - 40 };
+  // A planet big in the view hides the sky behind it, and the march need not run there. x, y, z: the unit direction to
+  // its centre; ang: the angular radius of its solid disc (0 or less: nothing hidden). The cone is drawn in by three
+  // pixels of the volume target, so that where the blit blends neighbouring texels at the limb none of them is a
+  // skipped one. Takes effect at the next update.
+  function occlude(x, y, z, ang) {
+    const a = ang - 3 * vf[83];
+    vf[84] = x; vf[85] = y; vf[86] = z; vf[87] = a > 0.02 ? Math.cos(a) : 2;
+  }
+  return { noise: { view: noiseView, sampler: noiseSmp }, stats: () => { counts.fill = fillOn ? fillDrawn : 0; counts.fillAll = fillOn ? fillAll : 0; counts.far = farCand; return counts; }, far, occlude, update, drawVolumes, draw, resize, near, normal: (i, a) => f[i * 10 + 5 + a], names: meta.names, count: N, pos, radius: (i) => f[i * 10 + 4], absmag: (i) => (u[i * 10 + 3] >>> 16) * 0.001 - 40 };
 }
