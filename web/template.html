@@ -38,7 +38,11 @@ body.e #s { color: #ffb4a8; } body.e #bar, body.e #go { display: none; }
 #kd { margin-top: 14px; font-size: 11px; color: var(--dim); } #kd summary { cursor: pointer; }
 #keys { margin: 10px auto 0; display: grid; grid-template-columns: auto auto; gap: 3px 14px; justify-content: center; text-align: left; color: var(--dim); font-size: 12px; }
 #keys kbd { font: inherit; color: var(--fg); }
-#find { width: 100%; margin-top: 18px; font: inherit; color: var(--fg); background: #ffffff10; border: 1px solid var(--line); border-radius: 999px; padding: 9px 16px; outline: none; -webkit-user-select: text; user-select: text; }
+#fw { position: relative; margin-top: 18px; }
+#find::-webkit-search-cancel-button { display: none; }
+#fx { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; appearance: none; font: 300 22px/1 system-ui; color: var(--dim); background: none; border: 0; border-radius: 50%; cursor: pointer; }
+#fx[hidden] { display: none; }
+#find { box-sizing: border-box; width: 100%; font: inherit; color: var(--fg); background: #ffffff10; border: 1px solid var(--line); border-radius: 999px; padding: 9px 44px 9px 16px; outline: none; -webkit-user-select: text; user-select: text; }
 #find:focus { border-color: var(--acc); }
 #vol, #eng { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
 #vol input, #eng input { width: 110px; accent-color: #dfe6f5; }
@@ -100,6 +104,7 @@ body.fly #arr.on { display: block; }
 #sug div { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 16px; border-radius: 10px; cursor: pointer; }
 #sug div:hover, #sug div.sel { background: #ffffff14; }
 #sug span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sug .none { color: var(--dim); cursor: default; }
 #sug small { color: var(--dim); white-space: nowrap; }
 #sug button { appearance: none; font: inherit; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #000; background: var(--fg); border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
 #tb { position: fixed; z-index: 4; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: none; align-items: center; gap: 10px; max-width: calc(100vw - 190px); padding: 7px 8px 7px 14px; font-size: 12px; background: #06080cd0; border: 1px solid #ffffff22; border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
@@ -143,7 +148,7 @@ body.fly #tb.on { display: flex; }
 <kbd>Scroll</kbd><span>throttle: it stays where you leave it, shown on the right edge (two fingers on a trackpad)</span><kbd>Space</kbd><span>stop</span><kbd>+ &minus;</kbd><span>how fast W and S go</span><kbd>Shift / Ctrl</kbd><span>&times;10 / &divide;10</span><kbd>Drag</kbd><span>look around</span><kbd>Click</kbd><span>target what you click (double click: fly there)</span><kbd>, . T /</kbd><span>the clock: slower, faster (with Shift, by a whole unit), pause, back to now</span><kbd>V</kbd><span>speed streaks on or off</span><kbd>I</kbd><span>about the target</span><kbd>G</kbd><span>fly to the target</span><kbd>O</kbd><span>lock on to it: sideways keys circle it</span><kbd>1 &ndash; 8</kbd><span>viewpoints</span><kbd>0</kbd><span>back to Earth (or Home)</span><kbd>L N X P</kbd><span>lines, names, exoplanet hosts, fill</span><kbd>M</kbd><span>sound</span><kbd>[ ]</kbd><span>exposure</span><kbd>Tab / H</kbd><span>hide panel / frame stats</span><kbd>Esc</kbd><span>this menu, and back to the flight</span>
 </div></details>
 <div id="tk">Drag the sky to look around &middot; Right edge: push up to fly forward, pull down to back away &middot; Hold button: keep that speed<br>Bottom-left ring: slide sideways, up or down &middot; Two fingers: spread or pinch to fly, twist to roll<br>Tap: target, then Fly there &middot; Double tap: fly there at once &middot; Long press: go-to menu</div>
-<input id="find" type="search" placeholder="Find a star, planet, nebula or galaxy: Vega, Saturn, M 42, Andromeda ..." autocomplete="off" spellcheck="false">
+<div id="fw"><input id="find" type="search" enterkeyhint="search" placeholder="Find a star, planet, nebula or galaxy: Vega, Saturn, M 42, Andromeda ..." autocomplete="off" autocapitalize="off" spellcheck="false"><button id="fx" type="button" aria-label="Clear search" hidden>&times;</button></div>
 <div id="sug"></div>
 <div id="tg"><button data-k="lines">Constellations</button><button data-k="names">Names</button><button data-k="proc" class="on">Procedural fill</button><button data-k="exo">Exoplanet hosts</button><button data-k="trails" class="on">Speed streaks</button><button data-k="capture">Capture mouse</button><button data-k="sound" class="on">Sound</button><label id="vol">Volume<input id="volr" type="range" min="0" max="100" value="70"></label><label id="eng">Engine<input id="engr" type="range" min="0" max="100" value="60"></label></div>
 <div id="vp"></div>

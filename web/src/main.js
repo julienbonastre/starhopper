@@ -256,27 +256,37 @@ async function main() {
     return out;
   }
   let sugHits = [];
-  const flyHit = (r) => { $('find').blur(); setTarget(r); launch(); flyRow(r); state.snapSoon = 0; };
+  const flyHit = (r) => { setTarget(r); launch(); flyRow(r); state.snapSoon = 0; };
+  // the clear button shows only while there is text; closing the list leaves the text, clearing takes both
+  const syncFx = () => { $('fx').hidden = !$('find').value; };
+  const closeSug = () => { sugHits = []; $('sug').replaceChildren(); };
+  const clearFind = () => { $('find').value = ''; closeSug(); syncFx(); };
   function suggest() {
+    syncFx();
     sugHits = search($('find').value, MOBILE ? 5 : 7);
     $('sug').replaceChildren(...sugHits.map((r, i) => {
       const row = document.createElement('div'), nm = document.createElement('span'), info = document.createElement('small'), go = document.createElement('button');
       nm.textContent = r[1]; info.textContent = KIND[r[7]] + ' \u00b7 ' + fmtDist(Math.hypot(r[2] - cam.p[0], r[3] - cam.p[1], r[4] - cam.p[2])); go.textContent = 'Fly';
       if (!i) row.className = 'sel';
-      row.onclick = () => { $('find').blur(); setTarget(r); launch(); };
+      row.onclick = () => { setTarget(r); launch(); };
       go.onclick = (e) => { e.stopPropagation(); flyHit(r); };
       row.append(nm, info, go); return row;
     }));
   }
   $('find').addEventListener('input', suggest);
   $('find').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { if (sugHits.length || $('sug').firstChild) { e.stopPropagation(); closeSug(); } return; }   // a second Esc reaches the menu's own handler
     e.stopPropagation();
     if (e.key !== 'Enter') return;
+    e.preventDefault();
     if (!e.target.value.trim()) return;
     const hit = search(e.target.value, 1)[0];
-    if (!hit) { $('s').textContent = 'Nothing in the catalogues matches that name'; return; }
+    if (!hit) { const n = document.createElement('div'); n.className = 'none'; n.textContent = 'No match'; sugHits = []; $('sug').replaceChildren(n); return; }
     flyHit(hit);
   });
+  $('fx').onclick = () => { clearFind(); $('find').focus(); };
+  // a tap anywhere else puts the list away (the text stays)
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#find, #sug, #fx')) closeSug(); }, true);
   fetch(base + 'manifest.json').then((r) => r.json()).then((m) => {
     $('crb').innerHTML = m.sources.map((x) => `<p><a href="${x.home}" target="_blank" rel="noopener">${x.title}</a><br>${x.credit}. ${x.licence}.</p>`).join('') + '<p>Procedural fill (galaxy shapes, the Milky Way beyond the catalogue, fill stars) is a model, not data. Press P to hide it.</p>';
   }).catch(() => {});
@@ -285,7 +295,7 @@ async function main() {
   const halt = () => { flight.vel.fill(0); flight.thr = 0; flight.cruise = false; $('cz').classList.remove('on'); };
   const toEarth = () => { const s = bodies.launch(); cancelGoto(); halt(); cam.p.set(s.p); lookQuat(cam.q, s.at[0] - s.p[0], s.at[1] - s.p[1], s.at[2] - s.p[2], s.up[0], s.up[1], s.up[2]); basis(); state.snap = 1; };
   const launch = () => {
-    body.classList.add('fly');
+    body.classList.add('fly'); clearFind(); $('find').blur();   // the menu never reopens on an old search
     // from now on the menu is a pause: its main button resumes, and a second one starts over from the Earth
     $('go').textContent = 'Resume'; $('home').hidden = false; $('x').hidden = false;
     if (show.sound) { show.sound = setSound(true); syncToggles(); }
