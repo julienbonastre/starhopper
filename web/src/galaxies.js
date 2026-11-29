@@ -109,7 +109,9 @@ fn irrLight(q: vec2f, p: GalP, nf: f32, detail: f32) -> vec3f {
   }
   if (p.irr < 2.5) {
     // Large Magellanic Cloud. The disc's centre lies off the bar's, and the bar is a little askew to it.
-    c += mid * 0.46 * gs2(rot2(q - vec2f(0.07, -0.04), 0.35), vec2f(0.37, 0.30)) * mot;
+    let ea0 = atan2(q.y + 0.04, q.x - 0.07);
+    let lop0 = clamp(1.0 + 0.3 * cos(ea0 - 0.9) + 0.2 * cos(2.0 * ea0 + 2.1 + 0.002 * p.seed) + 0.12 * cos(3.0 * ea0 + 0.7), 0.4, 1.7);
+    c += mid * 0.46 * gs2(rot2(q - vec2f(0.07, -0.04), 0.35), vec2f(0.37, 0.30)) * mot * mix(1.0, lop0, smoothstep(0.05, 0.4, length(q - vec2f(0.07, -0.04))));
     c += OLD * 0.28 * gs2(rot2(q, 0.14), vec2f(0.15, 0.05)) * mix(1.0, mot, 0.7);
     // 30 Doradus (the Tarantula): beyond the bar's eastern end and a little north of it, wrapped in glowing gas
     let dor = vec2f(0.32, 0.09);
@@ -122,35 +124,42 @@ fn irrLight(q: vec2f, p: GalP, nf: f32, detail: f32) -> vec3f {
       let w = 0.012 * (0.5 + rnd(k + 2u));
       c += mix(YOUNG, HII, smoothstep(0.6, 1.0, rnd(k + 3u)) * 0.8) * w * gs2(q - pk, vec2f(1.0) * (0.038 + 0.025 * rnd(k + 4u))) * mix(1.0, mot, 0.5);
     }
-    // one ragged arm, off the bar's western end and round to the south (a logarithmic curve, broken into stretches)
-    let ar = length(q - vec2f(0.03, -0.02)); let th = atan2(q.y - -0.02, q.x - 0.03);
-    let ph = fract((th - 3.0) / 6.2831853 + 1.0) * 6.2831853;           // 0 at the bar's western end, turning anticlockwise
-    let ra = 0.30 * exp(0.5 * ph);
-    let on = smoothstep(0.0, 0.3, ph) * (1.0 - smoothstep(1.7, 2.3, ph));
-    let rag = 0.35 + 0.65 * smoothstep(0.2, 0.8, 0.5 + 0.5 * sin(ph * 5.0 + p.seed * 0.001));
-    c += mix(YOUNG, OLD, 0.4) * 0.05 * on * rag * exp(-0.5 * (ar - ra) * (ar - ra) / 0.0025) / 0.13 * mix(1.0, mot, 0.6);
-    c += OLD * 0.08 * gs2(q - vec2f(0.05, 0.0), vec2f(0.55, 0.5));
+    // one patchy arm, off the bar's western end and round to the south: a few knots along a logarithmic arc, some missing
+    // and each of its own brightness, with only a trace of light between them
+    let ctr = vec2f(0.03, -0.02);
+    for (var j = 0u; j < 8u; j++) {
+      let k = sd + 120u + j * 3u;
+      let ph = 0.25 + 0.26 * f32(j) + (rnd(k) - 0.5) * 0.2; let ra = 0.30 * exp(0.5 * ph) * (1.0 + (rnd(k + 1u) - 0.5) * 0.12);
+      let pk = ctr + ra * vec2f(cos(3.0 + ph), sin(3.0 + ph));
+      let w = 0.009 * smoothstep(0.25, 0.6, rnd(k + 2u)) * (0.4 + rnd(k + 1u));
+      c += mix(YOUNG, OLD, 0.4) * w * gs2(q - pk, vec2f(1.0) * (0.035 + 0.025 * rnd(k + 2u))) * mix(1.0, mot, 0.5);
+    }
+    // the faint outer envelope: its centre is off the bar's, and its edge swells and sags
+    let ec = q - vec2f(0.05, 0.0); let ea = atan2(ec.y, ec.x);
+    let lop = clamp(1.0 + 0.32 * cos(ea - 0.9) + 0.22 * cos(2.0 * ea + 2.1 + 0.002 * p.seed) + 0.14 * cos(3.0 * ea + 0.7), 0.35, 1.8);
+    c += OLD * 0.08 * gs2(ec - vec2f(-0.04, 0.06), vec2f(0.55, 0.47)) * lop;
     return c;
   }
-  // Small Magellanic Cloud: a wedge that bends like a comma, fat and bright at its south-western end (x < 0), thin and faint
-  // toward the north-east, with its light in clumps and no peak at the middle
+  // Small Magellanic Cloud: a stubby wedge, about two to one, a little bent: broad and brighter at its south-western
+  // end (x < 0), narrower toward the north-east, and clumpy along its whole length, with no peak at the middle
   let r = rot2(q, 0.4);
-  let x0 = -0.14; let yc = 0.3 * r.x * r.x;
-  let w = mix(0.17, 0.05, smoothstep(-0.3, 0.65, r.x));
+  let x0 = -0.12; let yc = 0.16 * r.x * r.x;
+  let w = mix(0.19, 0.11, smoothstep(-0.25, 0.4, r.x));
   let dx = r.x - x0;
-  let along = select(exp(-dx / 0.35), exp(-0.5 * dx * dx / 0.04), dx < 0.0) / 0.6007;
+  let along = select(exp(-dx / 0.2), exp(-0.5 * dx * dx / 0.0256), dx < 0.0) / 0.4005;
   let dy = r.y - yc;
-  c += mix(OLD, YOUNG, 0.3) * 0.7 * along * exp(-0.5 * dy * dy / (w * w)) / (2.5066 * w) * mix(1.0, mot, 0.85);
-  c += OLD * 0.10 * gs2(r - vec2f(0.2, 0.1), vec2f(0.5, 0.32));
-  for (var i = 0u; i < 7u; i++) {
+  let smo = 0.32 * along * exp(-0.5 * dy * dy / (w * w)) / (2.5066 * w);
+  c += mix(OLD, YOUNG, 0.3) * smo * mix(1.0, mot, 0.85) * (0.55 + 0.9 * rnd(sd + 90u + u32(max(r.x + 1.0, 0.0) * 5.0)));
+  c += OLD * 0.12 * gs2(r - vec2f(0.1, 0.05), vec2f(0.38, 0.26));
+  // ten clumps spread over the whole body, each its own size and brightness (the wedge breaks up, it is not a smooth tail)
+  for (var i = 0u; i < 10u; i++) {
     let k = sd + 60u + i * 5u;
-    let xk = -0.32 + 0.9 * rnd(k) * rnd(k + 5u) + 0.25 * rnd(k + 6u);
-    let pk = vec2f(xk, 0.3 * xk * xk + (rnd(k + 1u) - 0.5) * mix(0.28, 0.08, smoothstep(-0.3, 0.65, xk)));
-    let wk = 0.016 * (0.5 + rnd(k + 2u)) * mix(1.4, 0.7, smoothstep(-0.3, 0.5, xk));
-    c += mix(YOUNG, HII, smoothstep(0.7, 1.0, rnd(k + 3u)) * 0.7) * wk * gs2(r - pk, vec2f(1.0) * (0.038 + 0.025 * rnd(k + 4u))) * mix(1.0, mot, 0.5);
+    let xk = -0.28 + 0.7 * (f32(i) + rnd(k + 6u)) / 10.0;
+    let wi = mix(0.19, 0.11, smoothstep(-0.25, 0.4, xk));
+    let pk = vec2f(xk, 0.16 * xk * xk + (rnd(k + 1u) - 0.5) * 1.4 * wi);
+    let wk = 0.040 * (0.4 + 1.2 * rnd(k + 2u)) * mix(1.3, 0.8, smoothstep(-0.25, 0.4, xk));
+    c += mix(mix(OLD, YOUNG, 0.5), mix(YOUNG, HII, 0.6), smoothstep(0.65, 1.0, rnd(k + 3u))) * wk * gs2(r - pk, vec2f(1.0) * (0.04 + 0.035 * rnd(k + 4u))) * mix(1.0, mot, 0.5);
   }
-  // the brightest knot, near the bright end (as NGC 346 lies in the real cloud)
-  c += mix(YOUNG, HII, 0.4) * 0.02 * gs2(r - vec2f(-0.2, 0.1), vec2f(0.045));
   return c;
 }
 // detail 0 skips the noise (used by the impostor's bulge-only path and by low settings).
