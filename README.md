@@ -230,7 +230,7 @@ npm run serve       # http://localhost:8080
 
 ### How changes ship
 
-- **Merging to `main`** builds, tests, deploys to GitHub Pages and publishes a [release](https://github.com/julienbonastre/starhopper/releases) numbered `major.minor.patch`. The number steps by the merged pull request's label: `major` for a change that breaks saved places or links, `enhancement` for a new feature, anything else a fix.
+- **Merging to `main`** builds, tests, deploys to GitHub Pages and publishes a [release](https://github.com/julienbonastre/starhopper/releases) numbered `major.minor.patch`. The number steps by the labels of every pull request merged since the last release (usually one, more when merges land within minutes of each other), and the highest label wins: `major` for a change that breaks saved places or links, `enhancement` for a new feature, anything else a fix.
 - **The title screen names the build** and links to its release notes. Browsers may keep the page for ten minutes, so the page also checks what is deployed and offers a newer build when there is one.
 - **Every open pull request gets a preview** at `https://starhopper.julienb.au/pr/<number>/`, marked with a red "Preview" badge and removed when the pull request closes. A preview that leaves `pipeline/` alone is only its page and reads the live site's data; one that changes the pipeline bakes and carries its own.
 
