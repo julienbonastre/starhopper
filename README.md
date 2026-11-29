@@ -73,7 +73,7 @@ The pointer stays free for the clock, the target bar and the info card. The menu
 
 ### The menu
 
-Search (matches as you type, forgiving a typo), the viewpoints, named save points kept in your browser, the detail level, sound sliders, the toggles above, and the data credits.
+Search (matches as you type, forgiving a typo; Enter or the keyboard's Search key picks the top match, after which the box is cleared and the menu closes; the X clears it, a tap elsewhere or `Esc` puts the list away), the viewpoints, named save points kept in your browser, the detail level, sound sliders, the toggles above, and the data credits.
 
 Sound is on by default: a drone and wind that follow your speed, under music composed as it plays. It is synthesised in the browser; nothing is downloaded.
 
