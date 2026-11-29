@@ -130,6 +130,7 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 
 ### Solar System and exoplanets
 
+- **Planets too small to resolve are a soft glow**, so that they can be found: its size grows with the planet's brightness up to a modest cap (a little over 2 CSS pixels of blur radius), and its colour is the planet's. As you approach, the true disc grows and the glow's soft edge is pulled in to the limb more slowly than the disc grows, so the apparent size never shrinks and the ball sharpens into the planet; over the last few pixels the glow dims to the lit disc and takes on its phase, and Saturn's rings come in with the disc. The thresholds are in CSS pixels, so the hand-over looks the same at any render scale. The glow is a display choice: it is wider than the planet really is (`web/src/planet-lod.js`, with the monotonic-size test).
 - **No relief**: the maps are colour only, so craters and mountains cast no shadows at the day and night line.
 - **No moons but our own.** The orbits are valid for 1800 to 2050; outside that the clock marks the date ≈ and positions are approximate. The orbit lines are drawn once, for the date the page opened.
 - **Faint host stars** missing from the star catalogue (TRAPPIST-1 is one) have their planets drawn around an empty spot. Planets with no measured size get an orbit but no sphere; those with neither a distance from their star nor a period are listed on the card but not drawn.

@@ -5,6 +5,7 @@
 // the CPU, so the shader's arithmetic stays exact from low orbit out to the edge of the system.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam, PC_AU } from './camera.js';
+import { GLOW_CAP, SIGMA_MIN, SLOPE, REACH, FADE0, FADE1, END0, END1 } from './planet-lod.js';
 import { SUN, PLANETS, MOON, planetPos, moonPos, bodyFrame } from './solar.js';
 
 const KM_PC = 1 / 3.0856775814913673e13;
@@ -40,20 +41,23 @@ struct VO {
   // reflected (or, for the Sun, no) point light; ex.x is the luminosity over distance squared
   let e = G.exposure * ex.x * G.pxScale * G.pxScale;
   let s0 = 0.62 * G.pxScale;
-  // A planet close by would outshine everything at the exposure the stars are drawn at, and then turn into a far
-  // dimmer disc: the point is held to the glare of a very bright star, and hands over to the disc as that appears.
-  // As the disc comes up toward a pixel across the glare is drawn in to the disc's own size, so that a planet
-  // is never a blur wider than the shape it is about to become.
-  let res = smoothstep(0.25, 0.9, rpx);
-  let sigma = min(max(s0, sqrt(e / (6.2831853 * 2.6))), mix(3.0 * G.pxScale, max(s0, rpx * 0.7), res));
-  let w = smoothstep(0.45, 1.3, rpx);
-  let peak = min(e / (6.2831853 * sigma * sigma), mix(2.6, 1.3, res)) * (1.0 - smoothstep(1.0, 2.6, rpx));
+  // A planet close by would outshine everything at the exposure the stars are drawn at, so the point is a soft ball
+  // whose size grows with its brightness up to a modest cap. As the true disc grows the ball's edge is pulled in to
+  // the limb more slowly than the disc grows (planet-lod.js), so the apparent size never shrinks and the glow
+  // sharpens into the disc; the glow and the lit disc cross-fade over the same few pixels.
+  // all thresholds are in CSS pixels (q), so the hand-over looks the same at any render scale; sizes are in render pixels
+  let q = rpx / G.pxScale;
+  let sg0 = min(max(s0, sqrt(e / (6.2831853 * 2.6))), ${GLOW_CAP} * G.pxScale);
+  let sigma = G.pxScale * max(${SIGMA_MIN}, sg0 / G.pxScale - ${SLOPE} * q);
+  let w = smoothstep(${FADE0}, ${FADE1}, q);
+  // the glow keeps the brightness it had far away, so that its visible edge does not retreat as its soft skirt narrows
+  let peak = min(e / (6.2831853 * sg0 * sg0), 2.6) * (1.0 - smoothstep(${END0}, ${END1}, q));
   let p = project(c.xyz);
   o.c = c; o.col = vec4f(col.rgb, rpx); o.sun = sun; o.ring = ring; o.psf = vec4f(peak, sigma, ex.y, w); o.mapped = ex.z;
   if ((peak < 0.0035 && w <= 0.0) || (p.z > 1.0 && sinA < 0.2)) { o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
   if (sinA > 0.2) { o.pos = vec4f(corner, 0.5, 1.0); o.uv = corner * G.viewport; return o; }   // looming: cover the view
   // room for the limb glow or rings, and for the stretch of a sphere's outline toward the edge of a wide view
-  let half = max(sigma * 3.6 + 1.0, select(0.0, rpx * max(1.7, ex.y * 1.25) + 2.0, w > 0.0));
+  let half = max(rpx + sigma * ${REACH + 0.5} + 1.0, select(0.0, rpx * max(1.7, ex.y * 1.25) + 2.0, w > 0.0));
   o.pos = vec4f(p.xy + corner * half * 2.0 / G.viewport, 0.5, 1.0);
   o.uv = corner * half;
   return o;
@@ -89,8 +93,20 @@ fn ringProf(r: f32, fw: f32) -> vec4f {
   var alpha = 0.0;
   let kind = i.c.w;
   if (i.psf.x > 0.0) {
-    let r2 = dot(i.uv, i.uv) / (i.psf.y * i.psf.y);
-    out += i.col.rgb / max(max(i.col.r, i.col.g), i.col.b) * i.psf.x * exp(-0.5 * r2);
+    // a ball of the disc's radius with a soft skirt (sigma); at radius 0 it is the plain Gaussian point
+    let rho = length(i.uv); let rr0 = i.col.a;
+    let skirt = max(rho - rr0, 0.0) / i.psf.y;
+    var gm = 1.0;
+    if (rr0 > 0.7 * G.pxScale) {
+      // dimmed by the lit fraction, as the disc will be: a crescent planet is not a full round glow
+      let nxy = i.uv / max(rho, rr0);
+      let nz = sqrt(max(1.0 - dot(nxy, nxy), 0.0));
+      let ln = nxy.x * dot(i.sun.xyz, G.right) + nxy.y * dot(i.sun.xyz, G.up) - nz * dot(i.sun.xyz, G.fwd);
+      gm = mix(1.0, smoothstep(-0.15, 0.3, ln), smoothstep(0.7, 2.0, rr0 / G.pxScale));
+    }
+    let inner = min(1.0, (1.0 - i.psf.w) / max(1.0 - smoothstep(${END0}, ${END1}, rr0 / G.pxScale), 0.001));
+    gm *= mix(inner, 1.0, smoothstep(rr0 - 0.5, rr0 + 0.5, rho));
+    out += i.col.rgb / max(max(i.col.r, i.col.g), i.col.b) * i.psf.x * exp(-0.5 * skirt * skirt) * gm;
   }
   if (i.psf.w > 0.0) {
     let ndc = (i.pos.xy / G.viewport * 2.0 - 1.0) * vec2f(1.0, -1.0);
@@ -185,7 +201,7 @@ fn ringProf(r: f32, fw: f32) -> vec4f {
         }
       }
       // soften the limb over a pixel, so that a small disc is round and not a few square steps
-      cover = clamp((1.0 - sqrt(p2)) * i.col.a + 0.5, 0.0, 1.0); body *= cover;
+      let ew = max(0.5, 1.7 * i.psf.y); cover = smoothstep(-ew, ew, (1.0 - sqrt(p2)) * i.col.a); body *= cover;
     } else if (kind == 1.0 && b > 0.0) {
       // glow of the atmosphere just outside the limb (scale height stretched so it is a visible thread)
       let hgt = sqrt(p2) - 1.0;
