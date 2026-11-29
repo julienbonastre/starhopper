@@ -59,6 +59,31 @@ struct VO {
   return o;
 }
 fn hash1(x: f32) -> f32 { return fract(sin(x * 127.1) * 43758.5453); }
+fn vn1(x: f32) -> f32 { let i = floor(x); return mix(hash1(i), hash1(i + 1.0), smoothstep(0.0, 1.0, x - i)); }
+// A band between two radii (km) with edges softened over w km, so it stays smooth when a pixel spans many kilometres.
+fn band(r: f32, a: f32, b: f32, w: f32) -> f32 { return smoothstep(a - w, a + w, r) - smoothstep(b - w, b + w, r); }
+// Saturn's rings from the real radii (km): C ring faint, B ring bright and nearly opaque, the Cassini Division, the A ring
+// with the Encke gap and the Keeler gap at its edge. r in planet radii, fw the footprint of a pixel in planet radii.
+// Returns albedo colour (rgb) and opacity (a); ringlets are noise that fades out as they shrink below a pixel.
+fn ringProf(r: f32, fw: f32) -> vec4f {
+  let km = r * 58232.0; let fk = fw * 58232.0; let w = max(fk * 0.7, 12.0);
+  let fine = 1.0 / (1.0 + fk / 250.0);
+  let rl = (vn1(km / 330.0) - 0.5) * 0.9 + (vn1(km / 71.0 + 13.0) - 0.5) * 0.6 + (hash1(floor(km / 28.0)) - 0.5) * 0.35;
+  let c = band(km, 74658.0, 92000.0, w);
+  let b = band(km, 92000.0, 117580.0, w);
+  let cd = band(km, 117580.0, 122170.0, w);
+  let a = band(km, 122170.0, 136775.0, w);
+  var al = c * (0.07 + 0.09 * smoothstep(80000.0, 92000.0, km)) * (1.0 + 1.2 * rl * fine);
+  al += b * (0.55 + 0.42 * smoothstep(92000.0, 101000.0, km) - 0.12 * smoothstep(112000.0, 117580.0, km)) * (1.0 + 0.22 * rl * fine);
+  al += cd * (0.05 + 0.2 * exp(-pow((km - 119900.0) / 500.0, 2.0)) + 0.08 * smoothstep(0.0, 1.0, 1.0 - abs(km - 118000.0) / 250.0)) * (1.0 + 0.8 * rl * fine);
+  let gap = band(km, 133423.0, 133745.0, w) + band(km, 136480.0, 136530.0, w);
+  al += a * 0.58 * (1.0 - 0.93 * clamp(gap, 0.0, 1.0)) * (1.0 + 0.5 * rl * fine) * (1.0 - 0.25 * smoothstep(130000.0, 122170.0, km));
+  al = clamp(al, 0.0, 1.0);
+  // colour: the C ring is dusky grey, the B ring warm and bright, the A ring a little cooler
+  let cc = vec3f(0.52, 0.47, 0.42) * 0.8; let bc = vec3f(0.86, 0.75, 0.58); let ac = vec3f(0.78, 0.71, 0.60);
+  let col = mix(mix(cc, bc, smoothstep(88000.0, 96000.0, km)), ac, smoothstep(116000.0, 123000.0, km)) * (1.0 + 0.12 * rl * fine);
+  return vec4f(col, al);
+}
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   var out = vec3f(0.0);
   var alpha = 0.0;
@@ -80,7 +105,17 @@ fn hash1(x: f32) -> f32 { return fract(sin(x * 127.1) * 43758.5453); }
       let h = sqrt(1.0 - p2);
       let n = -p - d * h;                            // surface normal at the near hit
       let mu = max(dot(n, -d), 0.0);
-      let lit = dot(n, l);
+      var lit = dot(n, l);
+      if (i.psf.z > 0.0) {
+        // the rings' shadow: follow the ray to the Sun from this point up to the ring plane, read the same profile there
+        let lp = dot(l, i.ring.xyz);
+        if (abs(lp) > 0.02) {
+          let ts = -dot(n, i.ring.xyz) / lp;
+          let rr = length(n + l * ts);
+          let fwS = 2.0 / (G.focal * G.viewport.y) * length(c) / max(abs(lp), 0.1);
+          if (ts > 0.0 && rr > i.ring.w && rr < i.psf.z) { lit *= 1.0 - 0.96 * ringProf(rr, fwS).a; }
+        }
+      }
       // into the body's own turning frame (north pole, prime meridian), then longitude and latitude on its map
       let pole = i.ring.xyz;
       let ex = normalize(select(vec3f(-pole.y, pole.x, 0.0), vec3f(0.0, 1.0, 0.0), abs(pole.z) > 0.99999));
@@ -151,7 +186,6 @@ fn hash1(x: f32) -> f32 { return fract(sin(x * 127.1) * 43758.5453); }
       }
       // soften the limb over a pixel, so that a small disc is round and not a few square steps
       cover = clamp((1.0 - sqrt(p2)) * i.col.a + 0.5, 0.0, 1.0); body *= cover;
-      // shadow of the rings is left out; the planet's shadow on the rings is not
     } else if (kind == 1.0 && b > 0.0) {
       // glow of the atmosphere just outside the limb (scale height stretched so it is a visible thread)
       let hgt = sqrt(p2) - 1.0;
@@ -170,14 +204,27 @@ fn hash1(x: f32) -> f32 { return fract(sin(x * 127.1) * 43758.5453); }
         let hit = d * t - c; let rr = length(hit);
         let front = t > 0.0 && (cover == 0.0 || t < b - sqrt(max(1.0 - p2, 0.0)));
         if (front && rr > i.ring.w && rr < i.psf.z) {
-          let u = (rr - i.ring.w) / (i.psf.z - i.ring.w);
-          // density: C ring faint, B bright, Cassini division, A, with fine ringlets from a hash
-          var dens = smoothstep(0.0, 0.05, u) * (0.25 + 0.75 * smoothstep(0.28, 0.33, u)) * (1.0 - 0.9 * smoothstep(0.715, 0.73, u) * (1.0 - smoothstep(0.76, 0.775, u))) * (1.0 - smoothstep(0.97, 1.0, u));
-          dens *= 0.75 + 0.25 * hash1(floor(u * 160.0));
-          // in the planet's shadow?
-          let sb = dot(-hit, l); let sp = -hit - l * sb;
-          let shade = select(1.0, 0.0, sb > 0.0 && dot(sp, sp) < 1.0);
-          let rc = vec3f(0.80, 0.72, 0.58) * 2.0 * (0.25 + 0.75 * abs(dot(pole, l))) * shade;
+          let fw = t * 2.0 / (G.focal * G.viewport.y) / max(abs(dn), 0.05);
+          let pr = ringProf(rr, fw);
+          // opacity grows as the ray crosses the ring more obliquely: 1 - exp(-tau / cos), so a slanted view of the A ring
+          // hides more of the sky behind it. Shadow takes away the ring's light below, never its opacity.
+          let dens = 1.0 - pow(1.0 - min(pr.a, 0.999), 1.0 / max(abs(dn), 0.18));
+          // the planet's shadow: the globe is an oblate ellipsoid (flattening 0.098); the ring plane cuts the shadow cylinder
+          // in an ellipse, and the edge is a smoothstep one pixel wide, so it does not stair-step
+          let k = 1.0 / 0.902 - 1.0;
+          let lq = l + i.ring.xyz * (k * dot(l, i.ring.xyz));
+          let sd = length(cross(hit, lq)) / length(lq);
+          let facing = select(0.0, 1.0, dot(hit, l) < 0.0);
+          // penumbra: the Sun is 3.4 arcminutes across at Saturn (0.001 rad), so the edge widens with distance from the globe
+          let pw = max(fw, 0.0011 * abs(dot(hit, l)) + 0.002);
+          let shade = 1.0 - facing * (1.0 - smoothstep(1.0 - pw, 1.0 + pw, sd));
+          // lit from the camera's side: reflection. From the far side: only light that gets through, so the thin rings
+          // glow and the dense B ring goes dark
+          let ls = dot(l, pole); let cs = dot(-d, pole);
+          let same = ls * cs > 0.0;
+          let refl = 0.25 + 0.75 * abs(ls);
+          let trans = (0.06 + 1.1 * pr.a * (1.0 - pr.a)) * (0.25 + 0.75 * abs(ls));
+          let rc = pr.rgb * 2.0 * select(trans, refl, same) * shade;
           body = mix(body, rc, dens); cover = max(cover, dens);
         }
       }
