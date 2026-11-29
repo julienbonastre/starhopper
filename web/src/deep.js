@@ -66,16 +66,25 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
       if (t1 > t0) {
         let gas = kind != 6.0 && kind != 11.0;
         var N = select(18.0, 26.0, gas);
-        if (kind == 10.0) { N = 36.0; } else if (kind == 11.0) { N = 32.0; }
+        if (kind == 10.0) { N = 24.0; } else if (kind == 11.0) { N = 32.0; }
         let jit = ign(i.pos.xy);
         var acc = vec3f(0.0); var tr = 1.0;
-        let dt = (t1 - t0) / N;
+        var ta = t0; var dt = (t1 - t0) / N;
+        if (kind == 11.0) {
+          // the sheet is thin (a few tenths of a radius): march only the slab it occupies (beyond 0.6 radii off the
+          // plane its weight is under 1e-3 of the peak) at a step no longer than three quarters of its width
+          let ecs = vec3f(-0.50, -0.766, -0.409); let dc = dot(d, ecs); let cq = dot(c, ecs);
+          var s0 = t0; var s1 = t1;
+          if (abs(dc) > 1e-4) { let ta0 = (cq - 0.6) / dc; let ta1 = (cq + 0.6) / dc; s0 = max(t0, min(ta0, ta1)); s1 = min(t1, max(ta0, ta1)); }
+          else if (abs(cq) > 0.6) { s1 = t0; }
+          if (s1 > s0) { N = clamp(ceil((s1 - s0) / 0.09), 1.0, 32.0); ta = s0; dt = (s1 - s0) / N; } else { N = 0.0; }
+        }
         for (var s = 0.0; s < N; s += 1.0) {
-          let tc = t0 + (s + jit) * dt;
+          let tc = ta + (s + jit) * dt;
           let q = d * tc - c;                                         // sample point, in radii from the centre
           let r = length(q);
-          let w1 = q * 2.6 + sd; let n1 = vnoise(w1);
-          let w2 = vec3f(w1.y * 0.8 + w1.z * 0.6, w1.z * 0.8 - w1.x * 0.6, w1.x) * 2.7 + 11.3; let n2 = vnoise(w2);
+          let w1 = q * 2.6 + sd;
+          let w2 = vec3f(w1.y * 0.8 + w1.z * 0.6, w1.z * 0.8 - w1.x * 0.6, w1.x) * 2.7 + 11.3;
           let edge = 1.0 - smoothstep(0.75, 1.0, r);
           var em = vec3f(0.0); var dust = 0.0;
           if (kind == 1.0) {
@@ -86,10 +95,12 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             em = YOUNGSTAR * (1.0 / 0.26) * exp(-r * r / 0.13) * (0.4 + 1.2 * vnoise(q * 31.0 + sd));
           } else if (kind == 3.0) {
             // planetary nebula: a shell, oxygen-teal inside and hydrogen-red at the rim
+            let n1 = vnoise(w1); let n2 = vnoise(w2);
             let sh = exp(-(r - 0.62) * (r - 0.62) / 0.03) + 0.25 * exp(-r * r / 0.16);
             em = mix(O3, HA, smoothstep(0.5, 0.85, r)) * (1.0 / 1.6) * sh * (0.5 + n1 * 0.6 + n2 * 0.4);
           } else if (kind == 9.0) {
             // supernova remnant: a thin shell broken into filaments
+            let n1 = vnoise(w1); let n2 = vnoise(w2);
             let sh = exp(-(r - 0.8) * (r - 0.8) / 0.012);
             let fil = pow(1.0 - abs(2.0 * n2 - 1.0), 6.0);
             em = mix(HA, O3, n1) * (1.0 / 0.22) * sh * fil + vec3f(0.5, 0.6, 1.0) * 0.25 * exp(-r * r / 0.05);
@@ -160,6 +171,7 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             dust = pmask * sheet * hug * 0.12;
           } else {
             // dust clouds lit by starlight. A slow warp of the radius gives lobes and bays instead of a round outline
+            let n1 = vnoise(w1); let n2 = vnoise(w2);
             let n3 = vnoise(vec3f(w2.z * 0.6 - w2.x * 0.8, w2.y, w2.z * 0.8 + w2.x * 0.6) * 2.9 + 3.7);
             let rr = r * (0.6 + 0.95 * vnoise(q * 1.25 + sd * 0.7));
             let f = n1 * 0.5 + n2 * 0.3 + n3 * 0.2;
