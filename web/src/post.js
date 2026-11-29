@@ -34,13 +34,13 @@ const UP = FS_TRI + /*wgsl*/`
   return vec4f(c / 16.0, 1.0);
 }`;
 // When the scene is rendered below the screen's resolution, the final pass is also the upscale. Plain bilinear stair-steps
-// edges and smears detail; this is a Catmull-Rom filter in five taps (a sharper kernel than bilinear), held within the range
-// of the four nearest texels so that a star or the Sun cannot ring or grow a halo.
+// edges and smears detail. Here a Catmull-Rom filter (five taps) supplies the luminance, held within the luminance range of
+// the four nearest texels so that no star or the Sun can ring or grow a halo; the colour stays that of the bilinear sample,
+// so a one-texel speck of odd colour (a marker ring crossing a saturated star) is not sharpened into a saturated dot.
 const SHARP = /*wgsl*/`
-fn cmp(v: vec3f) -> vec3f { return v / (1.0 + max(v.x, max(v.y, v.z))); }
-fn ex(v: vec3f) -> vec3f { return v / (1.0 - min(max(v.x, max(v.y, v.z)), 0.9995)); }
-fn tx(uv: vec2f) -> vec3f { return cmp(textureSampleLevel(src, smp, uv, 0.0).rgb); }
-fn ld(p: vec2i) -> vec3f { return cmp(textureLoad(src, p, 0).rgb); }
+fn lum(v: vec3f) -> f32 { return dot(v, vec3f(0.2126, 0.7152, 0.0722)); }
+fn tx(uv: vec2f) -> vec3f { return max(textureSampleLevel(src, smp, uv, 0.0).rgb, vec3f(0.0)); }
+fn ld(p: vec2i) -> f32 { return lum(max(textureLoad(src, p, 0).rgb, vec3f(0.0))); }
 fn scene(uv: vec2f) -> vec3f {
   let dims = vec2f(textureDimensions(src));
   let pos = uv * dims;
@@ -66,7 +66,9 @@ fn scene(uv: vec2f) -> vec3f {
   let b = ld(clamp(p + vec2i(1, 0), vec2i(0), hi));
   let d = ld(clamp(p + vec2i(0, 1), vec2i(0), hi));
   let e = ld(clamp(p + vec2i(1, 1), vec2i(0), hi));
-  return ex(clamp(r, min(min(a, b), min(d, e)), max(max(a, b), max(d, e))));
+  let y = clamp(lum(r), min(min(a, b), min(d, e)), max(max(a, b), max(d, e)));
+  let bil = tx(uv);
+  return bil * clamp(y / max(lum(bil), 1e-5), 0.0, 3.0);
 }`;
 const FINAL = FS_TRI + /*wgsl*/`
 @group(0) @binding(2) var bloom: texture_2d<f32>;

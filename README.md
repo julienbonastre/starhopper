@@ -170,6 +170,7 @@ Debugging the picture's resolution (URL parameters; `H` toggles the panel on a k
 - `?perf` shows the H panel from the start, for a phone. It lists the quality tier, the smoothed frame interval against the display's refresh period, the render size against the screen size, the render scale and pixels per CSS pixel, GPU and CPU milliseconds.
 - `?scale=0.45` pins the render scale (and switches the adaptive controller off), to see what a device that sits low sees.
 - `?rawcanvas` leaves the canvas at the render size so the browser stretches it, as before the scene was upscaled by the final pass.
+- The quality tier is chosen automatically on a first visit, then remembered. A saved tier never expires. It is saved by the menu buttons, by a graphics device loss (drops a level), and by a load that never reached Ready (closing the tab or the browser killing it drops a level on the next visit). The H panel says which. `Auto` in the menu or `?tier=auto` forgets the saved tier.
 - `?q=0|1|2` forces the quality tier; `?fixed` switches the adaptive controller off.
 
 Download:
