@@ -22,3 +22,6 @@ export const NEAR0 = 0.5, NEAR1 = 3.5;   // far-glow brightness gives way to the
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // peak brightness of the glow at true radius q (CSS px); near is the disc's mean surface brightness, never above far
 export function peakBrightness(q, far, near) { return (far + (Math.min(near, far) - far) * ss(NEAR0, NEAR1, q)) * (1 - ss(END0, END1, q)); }
+// radial profile of what is drawn at distance rho from the centre: the disc's mean brightness inside the limb plus the glow's
+// round profile (flat out to the limb, then a Gaussian skirt of the given sigma) added over it
+export function radialProfile(rho, r, sigma, disc, glow) { return (rho < r ? disc : 0) + glow * Math.exp(-0.5 * (Math.max(rho - r, 0) / sigma) ** 2); }

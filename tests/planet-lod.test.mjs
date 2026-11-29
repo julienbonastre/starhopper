@@ -2,7 +2,7 @@
 // true radius grows, for every glow size the shader can pick, and the reach is never less than the disc itself.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { peakBrightness, drawnRadius, edgeSigma, farSigma, GLOW_CAP, SIGMA_MIN, SLOPE, REACH } from '../web/src/planet-lod.js';
+import { radialProfile, peakBrightness, drawnRadius, edgeSigma, farSigma, GLOW_CAP, SIGMA_MIN, SLOPE, REACH } from '../web/src/planet-lod.js';
 
 test('drawn radius never shrinks as the disc grows, from a speck to a screenful', () => {
   assert.ok(REACH * SLOPE <= 1 + 1e-12, 'the edge may not be pulled in faster than the disc grows');
@@ -35,5 +35,18 @@ test('the glow brightness has no local maximum while the disc resolves, and is g
       last = p;
     }
     assert.equal(peakBrightness(6, far, near), 0);
+  }
+});
+test('what is drawn is never darker in the middle than further out, at every stage of the hand-over', () => {
+  for (const px of [1, 1.35, 3]) {
+    for (let q = 0.05; q < 12; q *= 1.1) {
+      const r = q * px, sigma = edgeSigma(r, farSigma(1, px), px), glow = peakBrightness(q, 2.6, 0.3);
+      let last = Infinity;
+      for (let rho = 0; rho < r + 8 * sigma + 4; rho += 0.02) {
+        const v = radialProfile(rho, r, sigma, 0.3, glow);
+        assert.ok(v <= last + 1e-12, `brighter outward at q=${q}, rho=${rho}`);
+        last = v;
+      }
+    }
   }
 });

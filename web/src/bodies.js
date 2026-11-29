@@ -102,8 +102,8 @@ fn ringProf(r: f32, fw: f32) -> vec4f {
     let frac = 0.5 + 0.5 * dot(i.sun.xyz, -normalize(i.c.xyz));
     let farC = i.col.rgb / max(max(i.col.r, i.col.g), i.col.b) * i.psf.x;
     let nearC = min(i.col.rgb * 0.3 * (0.25 + 0.75 * frac), farC);
-    var gm = mix(1.0, min(1.0, (1.0 - i.psf.w) / max(gout, 0.001)), 1.0 - smoothstep(rr0 - 0.5, rr0 + 0.5, rho));
-    out += mix(farC, nearC, smoothstep(${NEAR0}, ${NEAR1}, tq)) * gout * exp(-0.5 * skirt * skirt) * gm;
+    // added over the disc (the disc is drawn at its own brightness, the glow's full round profile on top): the centre is never darker than its surroundings
+    out += mix(farC, nearC, smoothstep(${NEAR0}, ${NEAR1}, tq)) * gout * exp(-0.5 * skirt * skirt);
   }
   if (i.psf.w > 0.0) {
     let ndc = (i.pos.xy / G.viewport * 2.0 - 1.0) * vec2f(1.0, -1.0);
