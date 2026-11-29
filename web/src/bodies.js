@@ -91,37 +91,43 @@ fn ringProf(r: f32, fw: f32) -> vec4f {
   let col = mix(mix(cc, bc, smoothstep(88000.0, 96000.0, km)), ac, smoothstep(116000.0, 123000.0, km)) * (1.0 + 0.12 * rl * fine);
   return vec4f(col, al);
 }
-// Ringshine: the light the rings throw onto the globe's night side. One band of the rings (mean radius r and width dr in
-// planet radii, opacity op, brightness cb) is summed round its circle: each element radiates like the ring pixel does
-// (reflection if the globe's point sits on the Sun's side of the plane, the light that gets through if not), is dropped when
-// it is under the horizon of the point or inside the planet's shadow, and reaches the point as cos(point) cos(ring) / d^2.
-fn ringBand(n: vec3f, s: vec3f, ex: vec3f, ey: vec3f, l: vec3f, lq: vec3f, r: f32, dr: f32, op: f32, cb: f32, sunSide: bool, sunF: f32) -> f32 {
+// Ringshine: the light the rings throw onto the globe's night side. Two bands of the rings (B, and A; the faint C ring adds
+// about 3 percent) at their mean radius r and width dr in planet radii are summed round their circle at angles measured from
+// the point's own meridian (so the sampling never ripples with longitude, and the near side is sampled finest). Each element
+// radiates like the ring pixel does (reflection on the Sun's side of the plane, the light that gets through on the other,
+// blended over a few degrees of latitude as the rings have some thickness), has a floor on its cosine to the ring plane for
+// the same reason, is dropped smoothly when under the horizon of the point or inside the planet's shadow, and reaches the
+// point as cos(point) cos(ring) / d^2. c, sn: cosine and sine of the point's azimuth in the ring plane.
+fn ringElem(n: vec3f, s: vec3f, ex: vec3f, ey: vec3f, lq: vec3f, l: vec3f, r: f32, ca: f32, sa: f32) -> f32 {
+  let q = (ex * ca + ey * sa) * r;
+  let v = q - n; let d2 = dot(v, v); let vh = v * inverseSqrt(d2);
+  let vs = dot(vh, s);
+  let cn = smoothstep(0.0, 0.15, dot(n, vh));
+  let cx = cross(q, lq);
+  let sd2 = dot(cx, cx) / dot(lq, lq);
+  let facing = select(0.0, 1.0, dot(q, l) < 0.0);
+  return cn * sqrt(vs * vs + 0.0064) / d2 * (1.0 - facing * (1.0 - smoothstep(0.64, 1.44, sd2)));
+}
+fn ringBand(n: vec3f, s: vec3f, ex: vec3f, ey: vec3f, l: vec3f, lq: vec3f, c: f32, sn: f32, r: f32, dr: f32, op: f32, cb: f32, w: f32, sunF: f32) -> f32 {
+  let lum = 2.0 * cb * mix((0.06 + 1.1 * op * (1.0 - op)) * sunF, op * sunF, w);
+  // angular intervals 0.4 0.8 1.94 (summing to pi) either side of the meridian, sampled near their middles
   var acc = 0.0;
-  let lum = 2.0 * cb * select((0.06 + 1.1 * op * (1.0 - op)) * sunF, op * sunF, sunSide);
-  for (var a = 0; a < 12; a++) {
-    let th = (f32(a) + 0.5) * 0.5235988;
-    let q = (ex * cos(th) + ey * sin(th)) * r;
-    let v = q - n; let d2 = dot(v, v); let vh = v * inverseSqrt(d2);
-    let cn = max(dot(n, vh), 0.0); let cr = abs(dot(vh, s));
-    let facing = select(0.0, 1.0, dot(q, l) < 0.0);
-    let sd = length(cross(q, lq)) / length(lq);
-    let sh = 1.0 - facing * (1.0 - smoothstep(0.85, 1.15, sd));
-    acc += cn * cr / d2 * sh;
-  }
-  return acc * lum * r * dr * 0.5235988 / 3.14159265;
+  acc += 0.4 * (ringElem(n, s, ex, ey, lq, l, r, c * 0.98007 - sn * 0.19867, sn * 0.98007 + c * 0.19867) + ringElem(n, s, ex, ey, lq, l, r, c * 0.98007 + sn * 0.19867, sn * 0.98007 - c * 0.19867));
+  acc += 0.8 * (ringElem(n, s, ex, ey, lq, l, r, c * 0.69671 - sn * 0.71736, sn * 0.69671 + c * 0.71736) + ringElem(n, s, ex, ey, lq, l, r, c * 0.69671 + sn * 0.71736, sn * 0.69671 - c * 0.71736));
+  acc += 1.94 * (ringElem(n, s, ex, ey, lq, l, r, -c * 0.56399 - sn * 0.82578, -sn * 0.56399 + c * 0.82578) + ringElem(n, s, ex, ey, lq, l, r, -c * 0.56399 + sn * 0.82578, -sn * 0.56399 - c * 0.82578));
+  return acc * lum * r * dr / 3.14159265;
 }
 fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
   let ls = dot(l, s);
-  let sunSide = dot(n, s) * ls > 0.0;
+  let w = smoothstep(-0.12, 0.12, dot(n, s) * sign(ls));
   let sunF = 0.25 + 0.75 * abs(ls);
   let k = 1.0 / 0.902 - 1.0; let lq = l + s * (k * ls);
   let ex = normalize(cross(s, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(s.x) > 0.9)));
   let ey = cross(s, ex);
+  let pc = vec2f(dot(n, ex), dot(n, ey)); let pn = pc * inverseSqrt(max(dot(pc, pc), 1e-8));
   let u = 1.0 / 58232.0;
-  var e = ringBand(n, s, ex, ey, l, lq, 83300.0 * u, 17300.0 * u, 0.12, 0.35, sunSide, sunF);
-  e += ringBand(n, s, ex, ey, l, lq, 98500.0 * u, 13000.0 * u, 0.9, 0.55, sunSide, sunF);
-  e += ringBand(n, s, ex, ey, l, lq, 111300.0 * u, 12600.0 * u, 0.9, 0.5, sunSide, sunF);
-  e += ringBand(n, s, ex, ey, l, lq, 129500.0 * u, 14600.0 * u, 0.6, 0.5, sunSide, sunF);
+  var e = ringBand(n, s, ex, ey, l, lq, pn.x, pn.y, 104800.0 * u, 25600.0 * u, 0.9, 0.52, w, sunF);
+  e += ringBand(n, s, ex, ey, l, lq, pn.x, pn.y, 129500.0 * u, 14600.0 * u, 0.6, 0.5, w, sunF);
   return e;
 }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
