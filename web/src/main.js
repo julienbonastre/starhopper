@@ -2,7 +2,7 @@
 import { $, initGpu, GLOBALS_SIZE } from './gpu.js';
 import { cam, basis, lookQuat, PC_LY, PC_AU, C_PC_S } from './camera.js';
 import { flight, initInput, updateFlight, flyTo, cancelGoto } from './flight.js';
-import { quality, LEVEL, MOBILE, NAMES, keep } from './quality.js';
+import { quality, LEVEL, MOBILE, NAMES, ORIGIN, keep, save } from './quality.js';
 import { initPoints } from './points.js';
 import { initGalaxies } from './galaxies.js';
 import { initPost } from './post.js';
@@ -31,14 +31,14 @@ const say = (m, to) => { $('s').textContent = m; loaded = to; $('b').style.trans
 async function main() {
   keep('starhopperLoad', 1);
   document.querySelectorAll('#lv button').forEach((b) => {
-    b.classList.toggle('on', +b.dataset.l === LEVEL);
-    b.onclick = () => { keep('starhopper', b.dataset.l); location.reload(); };
+    b.classList.toggle('on', b.dataset.l === 'auto' ? ORIGIN.startsWith('automatic') : b.dataset.l === String(LEVEL) && !ORIGIN.startsWith('automatic'));
+    b.onclick = () => { if (b.dataset.l === 'auto') { try { localStorage.removeItem('starhopper'); localStorage.removeItem('starhopperWhy'); localStorage.removeItem('starhopperLoad'); } catch {} } else save(b.dataset.l, 'chosen in the menu'); location.reload(); };
   });
   say('Waking the graphics device', 0.1);
   const gpu = await initGpu(canvas), { device, queue } = gpu;
   gpu.device.lost.then((l) => {
     if (l.reason === 'destroyed') return;
-    if (LEVEL < 2) { keep('starhopper', LEVEL + 1); location.reload(); }
+    if (LEVEL < 2) { save(LEVEL + 1, 'dropped a level: the graphics device was lost'); location.reload(); }
     body.className = 'l e'; $('s').textContent = 'The graphics device was lost. Reload the page to try again.';
   });
   const globals = new ArrayBuffer(GLOBALS_SIZE), gf = new Float32Array(globals), gi = new Int32Array(globals);
@@ -761,7 +761,7 @@ async function main() {
       $('hn').textContent = bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : zHere > 0 ? 'redshift ' + (zHere < 10 ? zHere.toFixed(2) : zHere.toFixed(0)) + '  \u00b7  ' + lookback(zHere).toFixed(lookback(zHere) < 10 ? 2 : 1) + ' Gyr ago' : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
       if (show.sound) updateSound(Math.max(0, Math.min(1, flight.speed / Math.max(flight.context, 1e-12) / 6)), fromSol < 0.01 ? 0 : fromSol < 1500 ? 1 : fromMW < 60000 ? 2 : fromMW < 1.6e6 ? 3 : 4, Math.max(0, Math.min(1, 1 - Math.log10(Math.max(stars.near.dist, 1e-6) / 1e-4) / 4)));
       if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; }
-      if (showPerf) { const s = stars.stats(), g2 = galPts.stats(); $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\nquality ${NAMES[LEVEL]} (${LEVEL})  frame ${frameMs.toFixed(1)} ms of ${(period * 1000).toFixed(1)}\nrender ${W}x${H} -> screen ${OW}x${OH}\nscale ${resScale.toFixed(2)}${forced ? ' (pinned)' : ''}  ${pxScale.toFixed(2)} px/css  mag ${adaptMag.toFixed(2)}\n${s.drawn.toLocaleString()} stars in ${s.tiles} tiles\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.drawn.toLocaleString()} galaxies\n${audioStatsLine()}`; }
+      if (showPerf) { const s = stars.stats(), g2 = galPts.stats(); $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\nquality ${NAMES[LEVEL]} (${LEVEL}), ${ORIGIN}\nframe ${frameMs.toFixed(1)} ms of ${(period * 1000).toFixed(1)}\nrender ${W}x${H} -> screen ${OW}x${OH}\nscale ${resScale.toFixed(2)}${forced ? ' (pinned)' : ''}  ${pxScale.toFixed(2)} px/css  mag ${adaptMag.toFixed(2)}\n${s.drawn.toLocaleString()} stars in ${s.tiles} tiles\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.drawn.toLocaleString()} galaxies\n${audioStatsLine()}`; }
     }
   }
   say('Loading the nearest stars', 0.7);
