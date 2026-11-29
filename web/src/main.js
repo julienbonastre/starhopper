@@ -14,7 +14,7 @@ import { initDeep } from './deep.js';
 import { initMarkers } from './markers.js';
 import { initBeyond } from './beyond.js';
 import { initWeb } from './web.js';
-import { setSound, setVolume, setEngine, updateSound, level, renderTest } from './audio.js';
+import { setSound, setVolume, setEngine, updateSound, level, renderTest, audioStats, audioStatsLine } from './audio.js';
 import { PLANETS, orbitPoints, jdNow } from './solar.js';
 import { retarget } from './flight.js';
 import { facts, wiki } from './info.js';
@@ -202,9 +202,10 @@ async function main() {
   // start from a tap or a key, so it begins at Launch.)
   try { if (localStorage.starhopperCapture === '1') show.capture = true; if (localStorage.starhopperTrails === '0') show.trails = false; } catch {}
   setCapture();
-  try { if (localStorage.starhopperSound === '0') show.sound = false; if (localStorage.starhopperVol) $('volr').value = localStorage.starhopperVol; } catch {}
+  try { if (localStorage.starhopperSound === '0') show.sound = false; // the slider became perceptual (gain goes as its 1.5 power) and the default 50: a value saved on the old linear scale is carried over once, scaled so it lands at a comparable place, not the same gain
+    if (localStorage.starhopperVol2) $('volr').value = localStorage.starhopperVol2; else if (localStorage.starhopperVol) { $('volr').value = Math.round(localStorage.starhopperVol * 0.7); localStorage.starhopperVol2 = $('volr').value; } } catch {}
   syncToggles(); setVolume($('volr').value / 100);
-  $('volr').oninput = (e) => { setVolume(e.target.value / 100); keep('starhopperVol', e.target.value); };
+  $('volr').oninput = (e) => { setVolume(e.target.value / 100); keep('starhopperVol2', e.target.value); };
   try { if (localStorage.starhopperEng) $('engr').value = localStorage.starhopperEng; } catch {}
   setEngine($('engr').value / 100);
   $('engr').oninput = (e) => { setEngine(e.target.value / 100); keep('starhopperEng', e.target.value); };
@@ -732,7 +733,7 @@ async function main() {
       $('hn').textContent = bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : zHere > 0 ? 'redshift ' + (zHere < 10 ? zHere.toFixed(2) : zHere.toFixed(0)) + '  \u00b7  ' + lookback(zHere).toFixed(lookback(zHere) < 10 ? 2 : 1) + ' Gyr ago' : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
       if (show.sound) updateSound(Math.max(0, Math.min(1, flight.speed / Math.max(flight.context, 1e-12) / 6)), fromSol < 0.01 ? 0 : fromSol < 1500 ? 1 : fromMW < 60000 ? 2 : fromMW < 1.6e6 ? 3 : 4, Math.max(0, Math.min(1, 1 - Math.log10(Math.max(stars.near.dist, 1e-6) / 1e-4) / 4)));
       if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; }
-      if (showPerf) { const s = stars.stats(), g2 = galPts.stats(); $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\n${W}x${H}  scale ${resScale.toFixed(2)}\n${s.drawn.toLocaleString()} stars in ${s.tiles} tiles\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.drawn.toLocaleString()} galaxies`; }
+      if (showPerf) { const s = stars.stats(), g2 = galPts.stats(); $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\n${W}x${H}  scale ${resScale.toFixed(2)}\n${s.drawn.toLocaleString()} stars in ${s.tiles} tiles\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.drawn.toLocaleString()} galaxies\n${audioStatsLine()}`; }
     }
   }
   say('Loading the nearest stars', 0.7);
@@ -760,6 +761,6 @@ async function main() {
     const budget = period * 1000;
     return { frameMs: stat(b.frame), gpuMs: stat(b.gpu), late: b.frame.filter((x) => x > budget * 1.6).length, gpuOver: b.gpu.filter((x) => x > 8.3).length, legs, size: [W, H], scale: resScale, level: LEVEL, mem: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
   };
-  window.SH = { audioLevel: level, audioTest: renderTest, flyPose, deep, bodies, pick, target, labels, bench: runBench, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], scale: resScale }), frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, qso, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
+  window.SH = { audioLevel: level, audioTest: renderTest, audioStats, flyPose, deep, bodies, pick, target, labels, bench: runBench, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], scale: resScale }), frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, qso, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
 }
 main().catch((e) => { console.error(e); body.className = 'l e'; $('s').textContent = (e.cause ? '' : 'Failed to start: ') + e.message; });
