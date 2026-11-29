@@ -10,7 +10,7 @@ import { MAP_SOURCES } from '../pipeline/maps.mjs';
 
 const data = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
 const D = Math.PI / 180;
-const hosts = JSON.parse(readFileSync(path.join(data, 'exoplanets.json'), 'utf8')).hosts;
+const exo = JSON.parse(readFileSync(path.join(data, 'exoplanets.json'), 'utf8')), hosts = exo.hosts;
 const host = (n) => hosts.find((h) => h[0] === n || (h[5] || '').split(', ').includes(n));
 
 test('well-known planetary systems are where they should be', () => {
@@ -28,6 +28,25 @@ test('well-known planetary systems are where they should be', () => {
     assert.equal(h[4], planets, `${n}: planets`);
   }
   assert.equal(host('Kepler-90')[0], 'KOI-351');
+});
+
+test('each host carries its planets, with the figures the archive gives', () => {
+  assert.equal(exo.planets.length, hosts.length);
+  hosts.forEach((h, i) => assert.equal(exo.planets[i].length, h[4], `${h[0]}: planet count`));
+  const planet = (hostName, name) => exo.planets[hosts.indexOf(host(hostName))].find((p) => p[0] === name);
+  const near = (got, want, tol, what) => assert.ok(got !== null && Math.abs(got / want - 1) < tol, `${what}: ${got}, expected about ${want}`);
+  // name, period (days), semi-major axis (AU), radius (Earths), year, method
+  for (const [hn, n, per, axis, rad, year, method] of [
+    ['51 Peg', '51 Peg b', 4.2308, 0.0527, null, 1995, 'Radial Velocity'], ['TRAPPIST-1', 'TRAPPIST-1 e', 6.101, 0.0293, 0.92, 2017, 'Transit'],
+    ['Proxima Cen', 'Proxima Cen b', 11.186, 0.0486, null, 2016, 'Radial Velocity'], ['HD 209458', 'HD 209458 b', 3.5247, 0.0475, 15.6, 1999, 'Radial Velocity']]) {
+    const p = planet(hn, n); assert.ok(p, `${n} is listed`);
+    near(p[1], per, 0.01, `${n} period`); near(p[2], axis, 0.05, `${n} axis`);
+    if (rad) near(p[3], rad, 0.1, `${n} radius`);
+    assert.equal(p[6], year, `${n} year`); assert.equal(exo.methods[p[7]], method, `${n} method`);
+  }
+  // innermost first
+  const t = exo.planets[hosts.indexOf(host('TRAPPIST-1'))].map((p) => p[0].slice(-1)).join('');
+  assert.equal(t, 'bcdefgh');
 });
 
 test('the host list is complete, ordered and unique', () => {
