@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 const src = readFileSync(new URL('../web/src/bodies.js', import.meta.url), 'utf8');
 
 test('the ring quad grows with the perspective stretch off the view axis', () => {
-  const line = src.split('\n').find((l) => l.includes('let half = max(sigma'));
+  const line = src.split('\n').find((l) => l.includes('let half = max('));
   assert.ok(line, 'quad half-size line present');
   assert.match(line, /\(1\.0 \+ dot\(tn, tn\)\)/, 'half-size scaled by 1 + tan^2 of the off-axis angle');
   assert.match(src, /let tn = vec2f\(p\.x \* G\.aspect, p\.y\) \/ G\.focal;/);
