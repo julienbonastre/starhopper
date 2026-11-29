@@ -78,16 +78,16 @@ Every open pull request from a branch of this repository also gets a preview at 
 
 ## Measured
 
-On a MacBook Pro (M5 Pro, 20 GPU cores), Chrome 158, macOS 26.7, High detail, 3024 x 1964 at 120 Hz, resolution scale 1.0, over the scripted fly-through (`node tools/bench.mjs`, 2026-11-29, release v0.5.0):
+On a MacBook Pro (M5 Pro, 20 GPU cores), Chrome 158, macOS 26.7, High detail, 3024 x 1964 at 120 Hz, resolution scale 1.0, over the scripted fly-through (`node tools/bench.mjs`, 2026-11-29, release v0.9.1):
 
 | | average | 99th percentile | maximum |
 |---|---|---|---|
-| Frame interval | 8.33 ms | 10.2 ms | 10.5 ms |
-| GPU time per frame | 4.36 ms | 7.01 ms | 14.43 ms |
+| Frame interval | 8.33 ms | 10.2 ms | 10.4 ms |
+| GPU time per frame | 4.35 ms | 7.21 ms | 14.52 ms |
 
 - No frame was presented late (0 of 10,849).
-- One GPU sample of 10,387 exceeded 8.3 ms (it comes and goes between runs, at the instant the last leg starts, and never delays a frame). It was 10.11 ms before the star grain and thick discs were added.
-- JS heap at the end of the run: 34 MB.
+- One GPU sample of 9,953 exceeded 8.3 ms (it comes and goes between runs, at the instant the last leg starts, and never delays a frame).
+- JS heap at the end of the run: 42 MB.
 
 Sizes:
 
@@ -99,7 +99,7 @@ Sizes:
 
 - **Relief on the Moon and planets**: the maps are colour only. Craters and mountains do not cast shadows at the day/night line; that needs the laser-altimeter elevation maps (LOLA, MOLA), which are not in yet.
 - **Phones**: the touch controls, landscape lock, detail levels and Save-Data handling are written but have not been run on a phone. The Galaxy S23 Ultra performance target is unmeasured.
-- **Visual review**: six rounds with an independent critic that sees only the renders have not reached the brief's "nothing above minor". Round six (v0.5.0, 53 renders) found no blockers, 6 majors and 12 minors, down from 10 majors in round five. Its majors: the star grain in the Milky Way read as an even stipple (since given a range of brightness and clumping, not yet re-reviewed); the band under it is still soft smoke; an edge-on galaxy's dust lane seen close is grey, blocky and missing across the bulge; the inside of the Orion nebula has gritty edges and no filaments; the Pleiades' nebulosity is blobby; the Milky Way from above has no bar. Among the minors, a straight row of dots in the cosmic web is the survey's redshift distances stretching a cluster along our line of sight. No rectangles, seams or banding, and nothing pops between frames.
+- **Visual review**: seven rounds with an independent critic that sees only the renders have not reached the brief's "nothing above minor". Round seven (v0.9.1, 60 renders, 12 of them views no earlier round saw) found no blockers, 11 majors and 17 minors. Two majors were faults of recent changes and are fixed since: an edge-on Milky Way's bulge was a slab with upright sides, and an exoplanet's orbit line showed corners. One is the data as it is: the Coma cluster seen from the side sits in a long wall of galaxies, which is real (the Coma Wall), though the critic could not know it. The others stand: the Milky Way's star grain still reads as speckle of one brightness; galaxies seen close are soft, and a small face-on spiral is a textbook pinwheel; the Magellanic Clouds are smooth ovals; the Pleiades' nebulosity is puffy and the Orion nebula grainy inside; Saturn's rings are flat and its shadow on them stair-stepped; the cosmic web's glow is broad crossing bands. No rectangles, seams or banding, and nothing pops between frames.
 - **Redshift distances** stretch galaxy clusters along the line of sight from Earth ("fingers of God"). This is in the data and is left as it is.
 - **M32** sits 280 kpc from Andromeda because the Local Volume catalogue lists it at 0.49 Mpc.
 - **Live-database snapshots**: the NASA Exoplanet Archive and SIMBAD have no versioned releases, so the exact query results (SIMBAD fetched on 2026-11-27, the exoplanet table on 2026-11-29) are kept in `pipeline/snapshots` (1.1 MB) and checked against their checksums like every other source. The build does not query either database; `pipeline/lib.mjs` says how to refresh them.

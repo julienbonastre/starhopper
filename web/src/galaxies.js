@@ -115,7 +115,8 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
     let inBar = (1.0 - smoothstep(0.8 * RBAR, 1.25 * RBAR, r)) * min(p.bar, 1.0) * tidy;
     swept = mix(1.0, 0.3 + 2.2 * exp(-(xb.y * xb.y) / 0.0028), inBar);
   }
-  var col = OLD * (bul + thick * swept) + discE * swept * mix(OLD * 0.95, YOUNG, fy);
+  // (the thin disc only: sweeping the thick disc too stood a bright slab with upright sides on an edge-on galaxy)
+  var col = OLD * (bul + thick) + discE * swept * mix(OLD * 0.95, YOUNG, fy);
   col += HII * disc * smoothstep(0.62, 0.8, n2) * arm * inner * (p.armC + p.clump * 0.6) * 1.5 * detail;
   if (p.bar > 0.0) {
     let wy = mix(0.012, 0.0024, tidy);       // a loose, fat bar in an irregular
