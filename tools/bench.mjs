@@ -1,6 +1,6 @@
 // Runs the scripted fly-through in a real, visible Chrome window at the display's own resolution and refresh rate,
 // and prints the frame-time and GPU-time statistics.
-//   node tools/bench.mjs [--q 0] [--secs 11] [--size 1512x982] [--dpr 2] [--query fixed] [--out bench.json]
+//   node tools/bench.mjs [--q 0] [--secs 11] [--size 1512x982] [--dpr 2] [--query fixed] [--leg Orion] [--out bench.json]
 // Needs `npm run data && npm run build:dev` first. The default size is the MacBook Pro's built-in display (3024x1964 pixels).
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -30,7 +30,7 @@ try {
   await page.waitForFunction(() => window.SH && window.SH.ready, null, { timeout: 120000 });
   await page.waitForTimeout(6000);   // let the resolution scaler settle behind the menu, as it does for a visitor
   const view = await page.evaluate(() => ({ css: [innerWidth, innerHeight], dpr: devicePixelRatio, before: SH.perf() }));
-  const result = await page.evaluate((s) => SH.bench(s), +arg('secs', '11'));
+  const result = await page.evaluate(([s, o]) => SH.bench(s, o), [+arg('secs', '11'), arg('leg', '')]);
   const report = { ...result, view, after: await page.evaluate(() => SH.perf()), console: logs };
   console.log(JSON.stringify(report));
   if (arg('out')) writeFileSync(path.resolve(arg('out')), JSON.stringify(report, null, 1));
