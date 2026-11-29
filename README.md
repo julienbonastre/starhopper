@@ -102,7 +102,7 @@ Every source, with its licence and credit, is listed in the app under "Data and 
 - **Galaxies beyond the survey** and behind the plane of the Milky Way: a statistical continuation of the web. They thin out with distance, since looking far is looking back, and stop at the first galaxies, 33 billion light years away. From there to the wall the map is dark.
 - The **glow of the cosmic web**: the survey's galaxies counted into a density grid and drawn as faint light.
 - **Exoplanets as spheres**: the size, orbit radius and period are measured. Where each planet is on its orbit today, the tilt of the orbits and the three flat tints are made up: nobody has seen these worlds.
-- The Earth's clouds, Saturn's ring detail, and fine grain on the Moon and rocky planets closer than their maps resolve.
+- The Earth's clouds, the fine ringlets of Saturn's rings (their bands, gaps and opacity follow the real radii; the ringlets are noise), and fine grain on the Moon and rocky planets closer than their maps resolve.
 
 ### Adjustments made to measured data
 
