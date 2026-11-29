@@ -259,10 +259,21 @@ async function main() {
   const flyHit = (r) => { setTarget(r); launch(); flyRow(r); state.snapSoon = 0; };
   // the clear button shows only while there is text; closing the list leaves the text, clearing takes both
   const syncFx = () => { $('fx').hidden = !$('find').value; };
-  const closeSug = () => { sugHits = []; $('sug').replaceChildren(); };
+  // a short view (a phone sideways, less with the keyboard up) shows just the box and its list, sized to what is visible
+  const vv = window.visualViewport; let srchAt = -1e9;   // when the layout last changed shape: the tap that did it must not also count as a tap beside the menu
+  function syncSearch() {
+    const h = vv ? vv.height : innerHeight;
+    const on = h < 520 && (document.activeElement === $('find') || $('sug').childElementCount > 0);   // the list keeps it open through the tap that blurs the box
+    if (on !== body.classList.contains('srch')) srchAt = performance.now();
+    body.classList.toggle('srch', on);
+    $('veil').style.setProperty('--vvh', h + 'px'); $('veil').style.setProperty('--vvt', (vv ? vv.offsetTop : 0) + 'px');
+  }
+  vv?.addEventListener('resize', syncSearch); vv?.addEventListener('scroll', syncSearch); addEventListener('resize', syncSearch);
+  $('find').addEventListener('focus', syncSearch); $('find').addEventListener('blur', () => setTimeout(syncSearch, 0));
+  const closeSug = () => { sugHits = []; $('sug').replaceChildren(); syncSearch(); };
   const clearFind = () => { $('find').value = ''; closeSug(); syncFx(); };
   function suggest() {
-    syncFx();
+    syncFx(); queueMicrotask(syncSearch);
     sugHits = search($('find').value, MOBILE ? 5 : 7);
     $('sug').replaceChildren(...sugHits.map((r, i) => {
       const row = document.createElement('div'), nm = document.createElement('span'), info = document.createElement('small'), go = document.createElement('button');
@@ -281,7 +292,7 @@ async function main() {
     e.preventDefault();
     if (!e.target.value.trim()) return;
     const hit = search(e.target.value, 1)[0];
-    if (!hit) { const n = document.createElement('div'); n.className = 'none'; n.textContent = 'No match'; sugHits = []; $('sug').replaceChildren(n); return; }
+    if (!hit) { const n = document.createElement('div'); n.className = 'none'; n.textContent = 'No match'; sugHits = []; $('sug').replaceChildren(n); syncSearch(); return; }
     flyHit(hit);
   });
   $('fx').onclick = () => { clearFind(); $('find').focus(); };
@@ -295,7 +306,7 @@ async function main() {
   const halt = () => { flight.vel.fill(0); flight.thr = 0; flight.cruise = false; $('cz').classList.remove('on'); };
   const toEarth = () => { const s = bodies.launch(); cancelGoto(); halt(); cam.p.set(s.p); lookQuat(cam.q, s.at[0] - s.p[0], s.at[1] - s.p[1], s.at[2] - s.p[2], s.up[0], s.up[1], s.up[2]); basis(); state.snap = 1; };
   const launch = () => {
-    body.classList.add('fly'); clearFind(); $('find').blur();   // the menu never reopens on an old search
+    body.classList.add('fly'); clearFind(); $('find').blur(); syncSearch();   // the menu never reopens on an old search
     // from now on the menu is a pause: its main button resumes, and a second one starts over from the Earth
     $('go').textContent = 'Resume'; $('home').hidden = false; $('x').hidden = false;
     if (show.sound) { show.sound = setSound(true); syncToggles(); }
@@ -320,7 +331,7 @@ async function main() {
   $('go').onclick = launch;
   $('home').onclick = () => { toEarth(); launch(); flash('Earth'); };
   $('x').onclick = launch;
-  $('veil').onclick = (e) => { if (e.target === $('veil') && !$('x').hidden) launch(); };   // a tap beside the menu goes back to the flight
+  $('veil').onclick = (e) => { if (e.target === $('veil') && !$('x').hidden && !body.classList.contains('srch') && performance.now() - srchAt > 600) launch(); };   // a tap beside the menu goes back to the flight
   $('cz').onclick = () => { flight.cruise = !flight.cruise; $('cz').classList.toggle('on', flight.cruise); if (!flight.cruise) flight.thr = 0; flash(flight.cruise ? 'Holding speed' : 'Speed released'); };
   // a click looks at what is dead ahead (the pointer is locked to the view) and targets it
   // (a mouse click only: the click a phone makes up after a tap must not lock the pointer, which swallows every touch after it)

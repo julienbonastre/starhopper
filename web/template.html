@@ -105,6 +105,16 @@ body.fly #arr.on { display: block; }
 #sug div:hover, #sug div.sel { background: #ffffff14; }
 #sug span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sug .none { color: var(--dim); cursor: default; }
+/* compact search: on a short view (a phone in landscape, more so with the keyboard up) only the box and its list show, filling the visible height */
+body.srch #veil { inset: auto; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100%); align-items: start; }
+body.srch #card { max-height: 100%; width: min(520px, calc(100vw - 24px)); padding: 6px 0 0; display: flex; flex-direction: column; }
+body.srch #card > :not(#fw):not(#sug) { display: none; }
+body.srch #fw { margin-top: 0; flex: none; }
+body.srch #sug { flex: 1; min-height: 0; overflow-y: auto; margin-top: 4px; -webkit-overflow-scrolling: touch; }
+body.srch #sug div { min-height: 44px; box-sizing: border-box; }
+body.srch #x { display: none; }
+body:not(.fly) #tb { display: none; }   /* the target bar sat over the menu and took taps meant for the search box */
+#sug div.sel { background: #ffffff26; box-shadow: inset 3px 0 var(--acc); }
 #sug small { color: var(--dim); white-space: nowrap; }
 #sug button { appearance: none; font: inherit; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #000; background: var(--fg); border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
 #tb { position: fixed; z-index: 4; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: none; align-items: center; gap: 10px; max-width: calc(100vw - 190px); padding: 7px 8px 7px 14px; font-size: 12px; background: #06080cd0; border: 1px solid #ffffff22; border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
