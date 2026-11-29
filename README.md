@@ -183,7 +183,7 @@ URL parameters (`H` toggles the panel on a keyboard):
 
 - `?perf` shows the H panel from the start, for a phone. Its lines, top to bottom:
   - `fps`, `gpu ms` (first pass's start to last pass's end, smoothed), `cpu ms` (the frame's JavaScript);
-  - the quality tier, and the smoothed frame interval against the target interval;
+  - the quality tier and why it was chosen, followed by the smoothed frame interval against the target interval;
   - `rate 60 of 120 Hz`: the rate aimed for and the display's; `late`: the share of frames late against it in the last 1.5 s; then what the last trial of each lever found, as `scale flat 0/19%` (the step saved 0% of GPU time where a pixel-bound load would have saved 19%: undone), `helps`, or `short` (it helps, but not enough to reach the rate even at its floor: undone);
   - the render size against the screen size; the render scale, pixels per CSS pixel and the star limit's offset;
   - `ms`: the five passes that take longest, in milliseconds each (needs the browser's `timestamp-query`; Chrome rounds to 0.1 ms). With plain `?perf` the passes are `volume` (the ray-marched galaxies, large nebulae and web glow, at reduced resolution), `scene`, `bloom` and `final` (tone mapping and the upscale, at the screen's resolution whatever the scale);
@@ -194,6 +194,7 @@ URL parameters (`H` toggles the panel on a keyboard):
 - `?scale=0.45` pins the render scale (and switches the adaptive controller off), to see what a device that sits low sees.
 - `?fps=60` pins the target rate to the nearest whole fraction of the display's.
 - `?rawcanvas` leaves the canvas at the render size so the browser stretches it, as before the scene was upscaled by the final pass.
+- The quality tier is chosen automatically on a first visit, then remembered. A saved tier never expires. It is saved by the menu buttons, by a graphics device loss (drops a level), and by a load that never reached Ready (closing the tab or the browser killing it drops a level on the next visit). The H panel says which. `Auto` in the menu or `?tier=auto` forgets the saved tier.
 - `?q=0|1|2` forces the quality tier; `?fixed` switches the adaptive controller off (rate, scale and star limit all stay put).
 
 ### Download

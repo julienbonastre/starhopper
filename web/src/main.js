@@ -2,7 +2,7 @@
 import { $, initGpu, initTimer, GLOBALS_SIZE } from './gpu.js';
 import { cam, basis, lookQuat, PC_LY, PC_AU, C_PC_S } from './camera.js';
 import { flight, initInput, updateFlight, flyTo, cancelGoto } from './flight.js';
-import { quality, LEVEL, MOBILE, NAMES, keep } from './quality.js';
+import { quality, LEVEL, MOBILE, NAMES, ORIGIN, keep, save } from './quality.js';
 import { initPoints } from './points.js';
 import { initGalaxies } from './galaxies.js';
 import { initPost } from './post.js';
@@ -32,14 +32,14 @@ const say = (m, to) => { $('s').textContent = m; loaded = to; $('b').style.trans
 async function main() {
   keep('starhopperLoad', 1);
   document.querySelectorAll('#lv button').forEach((b) => {
-    b.classList.toggle('on', +b.dataset.l === LEVEL);
-    b.onclick = () => { keep('starhopper', b.dataset.l); location.reload(); };
+    b.classList.toggle('on', b.dataset.l === 'auto' ? ORIGIN.startsWith('automatic') : b.dataset.l === String(LEVEL) && !ORIGIN.startsWith('automatic'));
+    b.onclick = () => { if (b.dataset.l === 'auto') { try { localStorage.removeItem('starhopper'); localStorage.removeItem('starhopperWhy'); localStorage.removeItem('starhopperLoad'); } catch {} } else save(b.dataset.l, 'chosen in the menu'); location.reload(); };
   });
   say('Waking the graphics device', 0.1);
   const gpu = await initGpu(canvas), { device, queue } = gpu;
   gpu.device.lost.then((l) => {
     if (l.reason === 'destroyed') return;
-    if (LEVEL < 2) { keep('starhopper', LEVEL + 1); location.reload(); }
+    if (LEVEL < 2) { save(LEVEL + 1, 'dropped a level: the graphics device was lost'); location.reload(); }
     body.className = 'l e'; $('s').textContent = 'The graphics device was lost. Reload the page to try again.';
   });
   const globals = new ArrayBuffer(GLOBALS_SIZE), gf = new Float32Array(globals), gi = new Int32Array(globals);
@@ -793,7 +793,7 @@ async function main() {
         let passes = tm ? '' : 'no GPU timer here: load with ?off=<pass> and compare gpu ms';
         if (tm) { top.sort((a, b) => tm.ms[b] - tm.ms[a]); for (let k = 0; k < 5; k++) if (tm.ms[top[k]] >= 0.005) passes += (passes ? '  ' : '') + tm.names[top[k]] + ' ' + tm.ms[top[k]].toFixed(2); }
         const offs = params.get('off');
-        $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\nquality ${NAMES[LEVEL]} (${LEVEL})  frame ${frameMs.toFixed(1)} ms of ${(pacer.period * 1000).toFixed(1)}\nrate ${(hz / pacer.div).toFixed(0)} of ${hz.toFixed(0)} Hz  late ${(pacer.late * 100).toFixed(0)}%${pacer.scaleNote ? '  scale ' + pacer.scaleNote : ''}${pacer.magNote ? '  stars ' + pacer.magNote : ''}\nrender ${W}x${H} -> screen ${OW}x${OH}\nscale ${resScale.toFixed(2)}${forced ? ' (pinned)' : ''}  ${pxScale.toFixed(2)} px/css  mag ${adaptMag.toFixed(2)}\nms ${passes}${offs ? '\noff ' + offs : ''}\nverts ${fmtK(verts.total)}: stars ${fmtK(verts.stars)} fill ${fmtK(verts.fill)} far gal ${fmtK(verts.far)}${verts.rest ? ' rest ' + fmtK(verts.rest) : ''}\n${s.seen.toLocaleString()} stars in ${s.seenTiles} tiles (of ${s.drawn.toLocaleString()} in ${s.tiles})\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.seen.toLocaleString()} galaxies (of ${g2.drawn.toLocaleString()})\n${audioStatsLine()}`;
+        $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\nquality ${NAMES[LEVEL]} (${LEVEL}), ${ORIGIN}  frame ${frameMs.toFixed(1)} ms of ${(pacer.period * 1000).toFixed(1)}\nrate ${(hz / pacer.div).toFixed(0)} of ${hz.toFixed(0)} Hz  late ${(pacer.late * 100).toFixed(0)}%${pacer.scaleNote ? '  scale ' + pacer.scaleNote : ''}${pacer.magNote ? '  stars ' + pacer.magNote : ''}\nrender ${W}x${H} -> screen ${OW}x${OH}\nscale ${resScale.toFixed(2)}${forced ? ' (pinned)' : ''}  ${pxScale.toFixed(2)} px/css  mag ${adaptMag.toFixed(2)}\nms ${passes}${offs ? '\noff ' + offs : ''}\nverts ${fmtK(verts.total)}: stars ${fmtK(verts.stars)} fill ${fmtK(verts.fill)} far gal ${fmtK(verts.far)}${verts.rest ? ' rest ' + fmtK(verts.rest) : ''}\n${s.seen.toLocaleString()} stars in ${s.seenTiles} tiles (of ${s.drawn.toLocaleString()} in ${s.tiles})\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.seen.toLocaleString()} galaxies (of ${g2.drawn.toLocaleString()})\n${audioStatsLine()}`;
       }
     }
   }
