@@ -59,11 +59,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
+      SITE: https://starhopper.julienb.au        # the Pages site's custom domain (repository Settings, Pages)
     steps:
       - run: gh workflow run pages.yml --repo "$REPO" --ref main
       - if: github.event.action != 'closed'
         run: |
-          url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${REPO#*/}/pr/${PR}/"
+          url="${SITE}/pr/${PR}/"
           body="<!-- preview -->
           **Preview:** ${url}
 
