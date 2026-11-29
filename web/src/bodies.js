@@ -206,20 +206,24 @@ fn ringProf(r: f32, fw: f32) -> vec4f {
         if (front && rr > i.ring.w && rr < i.psf.z) {
           let fw = t * 2.0 / (G.focal * G.viewport.y) / max(abs(dn), 0.05);
           let pr = ringProf(rr, fw);
-          let dens = pr.a;
+          // opacity grows as the ray crosses the ring more obliquely: 1 - exp(-tau / cos), so a slanted view of the A ring
+          // hides more of the sky behind it. Shadow takes away the ring's light below, never its opacity.
+          let dens = 1.0 - pow(1.0 - min(pr.a, 0.999), 1.0 / max(abs(dn), 0.18));
           // the planet's shadow: the globe is an oblate ellipsoid (flattening 0.098); the ring plane cuts the shadow cylinder
           // in an ellipse, and the edge is a smoothstep one pixel wide, so it does not stair-step
           let k = 1.0 / 0.902 - 1.0;
           let lq = l + i.ring.xyz * (k * dot(l, i.ring.xyz));
           let sd = length(cross(hit, lq)) / length(lq);
           let facing = select(0.0, 1.0, dot(hit, l) < 0.0);
-          let shade = 1.0 - facing * (1.0 - smoothstep(1.0 - max(fw, 0.004), 1.0 + max(fw, 0.004), sd));
+          // penumbra: the Sun is 3.4 arcminutes across at Saturn (0.001 rad), so the edge widens with distance from the globe
+          let pw = max(fw, 0.0011 * abs(dot(hit, l)) + 0.002);
+          let shade = 1.0 - facing * (1.0 - smoothstep(1.0 - pw, 1.0 + pw, sd));
           // lit from the camera's side: reflection. From the far side: only light that gets through, so the thin rings
           // glow and the dense B ring goes dark
           let ls = dot(l, pole); let cs = dot(-d, pole);
           let same = ls * cs > 0.0;
           let refl = 0.25 + 0.75 * abs(ls);
-          let trans = (0.06 + 1.1 * dens * (1.0 - dens)) * (0.25 + 0.75 * abs(ls));
+          let trans = (0.06 + 1.1 * pr.a * (1.0 - pr.a)) * (0.25 + 0.75 * abs(ls));
           let rc = pr.rgb * 2.0 * select(trans, refl, same) * shade;
           body = mix(body, rc, dens); cover = max(cover, dens);
         }
