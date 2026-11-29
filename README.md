@@ -165,6 +165,13 @@ On a MacBook Pro (M5 Pro, 20 GPU cores), Chrome 158, macOS 26.7, High detail, 30
 - One GPU sample of 9,953 exceeded 8.3 ms, at the instant the last leg starts. It never delays a frame.
 - JS heap at the end of the run: 42 MB.
 
+Debugging the picture's resolution (URL parameters; `H` toggles the panel on a keyboard):
+
+- `?perf` shows the H panel from the start, for a phone. It lists the quality tier, the smoothed frame interval against the display's refresh period, the render size against the screen size, the render scale and pixels per CSS pixel, GPU and CPU milliseconds.
+- `?scale=0.45` pins the render scale (and switches the adaptive controller off), to see what a device that sits low sees.
+- `?rawcanvas` leaves the canvas at the render size so the browser stretches it, as before the scene was upscaled by the final pass.
+- `?q=0|1|2` forces the quality tier; `?fixed` switches the adaptive controller off.
+
 Download:
 
 - `index.html` is 157 kB (58 kB gzipped) and holds all the code.
