@@ -22,8 +22,8 @@ struct VO { @builtin(position) pos: vec4f, @location(0) ndc: vec2f }
   o.pos = vec4f(p, 0.0, 1.0); o.ndc = p; return o;
 }
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-const COOL = vec3f(0.30, 0.42, 1.0);      // thin filaments: young, blue galaxies
-const WARM = vec3f(1.0, 0.80, 0.58);      // cluster cores: old, red ones
+const COOL = vec3f(0.30, 0.44, 1.0);      // thin filaments: young, blue galaxies
+const WARM = vec3f(0.74, 0.80, 1.0);      // knots: a neutral cool white (no data basis for a warmer tint here)
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   let d = normalize(G.right * i.ndc.x * G.aspect / G.focal + G.up * i.ndc.y / G.focal + G.fwd);
   // the grid spans -1..1; the survey is a ball inside it
@@ -48,9 +48,12 @@ const WARM = vec3f(1.0, 0.80, 0.58);      // cluster cores: old, red ones
     let vr = textureSampleLevel(tex, smp, p, 0.0).r;
     // the grid holds the square root of the density, so square it back and cut the haze off: a void must go black
     let dn = vr * vr;
-    let e2 = min(max(dn - W.floor, 0.0), 0.5);
-    // what is near counts for more, so the strands in front stand clear of the haze of everything behind them
-    acc += mix(COOL, WARM, smoothstep(0.1, 0.5, dn)) * (e2 * e2 * 14.0 + e2 * e2 * e2 * 20.0) * exp(-(t - t0) * 1.8) * smoothstep(0.03, 0.22, t) * ds;
+    // a soft knee on the log of the overdensity (floor is about the survey mean): filaments of roughly 1.5 to 8 times the
+    // mean glow faintly and continuously, knots brighter on a graded profile, and only true voids go black
+    let w = smoothstep(0.4, 5.5, log2(max(dn, 1e-5) / W.floor));
+    let em = 2.0 * w * w * w + 0.45 * w * w;
+    // near cells fade out (within about 130 Mpc) so that nothing ever fills a large part of the frame
+    acc += mix(COOL, WARM, smoothstep(0.35, 0.95, w)) * em * exp(-(t - t0) * 1.8) * smoothstep(0.08, 0.5, t) * ds;
     t += ds;
   }
   return vec4f(acc * W.gain * G.proc, 0.0);   // alpha 0: no starlight for the grain
@@ -92,7 +95,7 @@ export async function initWeb(gpu, globalsBuf, base) {
   function update(g) {
     gain = g;
     if (g <= 0.002) return;
-    data[0] = cam.p[0] / meta.half; data[1] = cam.p[1] / meta.half; data[2] = cam.p[2] / meta.half; data[3] = g * 0.75; data[4] = 0.12;
+    data[0] = cam.p[0] / meta.half; data[1] = cam.p[1] / meta.half; data[2] = cam.p[2] / meta.half; data[3] = g * 0.75; data[4] = 0.025;
     queue.writeBuffer(buf, 0, data);
   }
   return { update, on: () => gain > 0.002, draw(pass) { pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.draw(3); } };
