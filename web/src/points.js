@@ -2,7 +2,7 @@
 // HDR point-sprite pass. A layer is an octree of tiles on its own integer grid (see pipeline/octree.mjs).
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
-import { boxInView } from './cull.js';
+import { boxInView, prefixTable, scanPrefix, prefixHolds, PREFIX_MARGIN } from './cull.js';
 
 const SHADER = /*wgsl*/`
 ${GLOBALS}
@@ -92,6 +92,7 @@ const CORE = 3.2;     // ... up to this sigma in CSS pixels
 }`;
 
 const MAX_DRAW = 2048, FETCHES = 8, SCAN_PER_FRAME = 60000, UPLOAD_PER_FRAME = 400_000;   // bytes
+const PREFIX_PER_FRAME = 12000;   // points looked at each frame to find how much of each tile is bright enough to draw (see cull.js)
 
 let shared;   // pipeline and layouts, built once for all layers
 export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
@@ -126,6 +127,13 @@ export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
 
   const wantId = new Int32Array(FETCHES);
   let nDraw = 0, loading = 0, frame = 0, loadedStars = 0, drawnStars = 0, pending = 0, seenStars = 0, seenTiles = 0;
+  // per tile: the prefix that holds every point bright enough to show, the limit it was found for, where the camera
+  // was then, and how far the nearest point left out was (parsecs)
+  const pfN = new Uint32Array(N), pfLim = new Float32Array(N).fill(-Infinity), pfX = new Float64Array(N), pfY = new Float64Array(N), pfZ = new Float64Array(N), pfD = new Float64Array(N);
+  const thr = new Float64Array(1024), pfOut = new Float64Array(1);
+  let pfT = 0, thrLim = NaN;
+  // the energy below which the shader drops a point (its sprite at its smallest, 0.85 of the nominal for the smallest galaxies)
+  const E_CULL = 0.0035 * 2 * Math.PI * (opt.sigma0 * (opt.sigma0 > 0.9 ? 0.85 : 1)) ** 2;
   // the star nearest the camera (found by scanning the loaded tiles a slice at a time)
   const near = { dist: Infinity, x: 0, y: 0, z: 0, absmag: 0, ci: 0.65, tile: -1, k: -1 };
   let scanT = 0, scanK = 0;
@@ -143,7 +151,7 @@ export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
       const i = ready.shift(), ab = ready.shift();
       const b = device.createBuffer({ size: ab.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
       queue.writeBuffer(b, 0, ab); bytes += ab.byteLength;
-      bufs[i] = b; cpu[i] = new Uint32Array(ab); state[i] = 2; loadedStars += count[i]; lastUse[i] = frame; loading--;
+      bufs[i] = b; cpu[i] = new Uint32Array(ab); pfLim[i] = -Infinity; state[i] = 2; loadedStars += count[i]; lastUse[i] = frame; loading--;
     }
   };
   const evict = () => {
@@ -186,6 +194,8 @@ export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
       tanY = Math.tan(cam.fov / 2); tanX = tanY * view.aspect; perPx = tanY / (view.cssH * 0.5); streak = view.streak;
       mGlare = -2.5 * Math.log10(39 / Math.max(view.energy, 1e-30));
     }
+    // the faintest magnitude the shader draws right now (magLimit can be brighter than this: it also carries the tier's and the pacing policy's cuts)
+    const shows = cullOn ? 2.5 * Math.log10(Math.max(view.energy, 1e-30) / E_CULL) : 0;
     stack[sp++] = 0;
     while (sp) {
       const i = stack[--sp], s = size[i];
@@ -201,11 +211,26 @@ export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
         if (qm[i * 9 + 8] > need) { let r = 1; while (r < 8 && qm[i * 9 + r] <= need) r++; n = Math.min(n, Math.ceil((r / 8) * (n - 1)) + 1); }
         if (nDraw < MAX_DRAW) {
           const vis = !cullOn || d <= 0 || inView(i, d, qm[i * 9] + magLimit - need);
-          drawId[nDraw] = i; drawCount[nDraw] = n; drawDist[nDraw] = d; drawVis[nDraw] = vis ? 1 : 0; nDraw++; drawnStars += n;
-          if (vis) { seenStars += n; seenTiles++; }
+          // no more of the tile than holds a point bright enough to show, where that has been worked out and still holds
+          drawnStars += n;
+          if (vis && cullOn && pfLim[i] >= shows && pfN[i] < n && prefixHolds(pfLim[i], shows, Math.hypot(px - pfX[i], py - pfY[i], pz - pfZ[i]), pfD[i])) n = pfN[i];
+          drawId[nDraw] = i; drawCount[nDraw] = n; drawDist[nDraw] = d; drawVis[nDraw] = vis ? 1 : 0; nDraw++;
+          if (vis && n) { seenStars += n; seenTiles++; }
         }
       } else if (state[i] === 0) { pending++; if (nWant < FETCHES) wantId[nWant++] = i; else for (let w = 0; w < FETCHES; w++) if (level[wantId[w]] > level[i]) { wantId[w] = i; break; } }
       else pending++;
+    }
+    // look at a few of the tiles on screen, in turn, for the prefix worth drawing
+    if (cullOn && nDraw) {
+      const lim = shows + PREFIX_MARGIN, cx = (px + HALF) / STEP, cy = (py + HALF) / STEP, cz = (pz + HALF) / STEP;
+      if (lim !== thrLim) { prefixTable(thr, lim, opt.magOff, STEP); thrLim = lim; }
+      for (let budget = PREFIX_PER_FRAME, guard = nDraw; budget > 0 && guard > 0; guard--) {
+        pfT = (pfT + 1) % nDraw;
+        const i = drawId[pfT], a = cpu[i];
+        if (!drawVis[pfT] || !a) continue;
+        pfN[i] = scanPrefix(a, count[i], cx, cy, cz, thr, pfOut); pfD[i] = pfOut[0] * STEP; pfLim[i] = lim; pfX[i] = px; pfY[i] = py; pfZ[i] = pz;
+        budget -= count[i];
+      }
     }
     for (let w = 0; w < nWant && loading < FETCHES; w++) load(wantId[w]);
     if ((frame & 63) === 0) evict();
@@ -252,7 +277,7 @@ export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
     queue.writeBuffer(layerBuf, 0, layerData);
     if (gain <= 0.001) return;
     pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.setBindGroup(1, layerBind);
-    for (let k = 0; k < nDraw; k++) if (drawVis[k]) { pass.setVertexBuffer(0, bufs[drawId[k]]); pass.draw(4, drawCount[k]); }
+    for (let k = 0; k < nDraw; k++) if (drawVis[k] && drawCount[k]) { pass.setVertexBuffer(0, bufs[drawId[k]]); pass.draw(4, drawCount[k]); }
   }
   // tiles, drawn: chosen by brightness; seen, seenTiles: those of them on screen, which is what is drawn
   return { update, draw, near, half: HALF, step: STEP, stats: () => ({ tiles: nDraw, drawn: drawnStars, seen: seenStars, seenTiles, loaded: loadedStars, pending, loading }) };
