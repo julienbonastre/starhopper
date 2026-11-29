@@ -5,7 +5,7 @@
 //                  Hubble type, which the renderer turns into a procedural spiral, elliptical or irregular.
 //                  Record 0 is the Milky Way itself (a documented model, not a catalogue entry).
 //   record = gx, gy, gz, packed (uint32) + radius_pc, nx, ny, nz, spheroid flattening (float32) + seed (uint32) = 40 bytes
-//   packed = absmag16 << 16 | type8 << 8 | flags8      type: 0 E, 1 S0, 2 Sa .. 8 Sd/Sm, 9 Irr; +16 barred, +32 weakly barred
+//   packed = absmag16 << 16 | type8 << 8 | flags8      type: 0 E, 1 S0, 2 Sa .. 8 Sd/Sm, 9 Irr; +16 barred, +32 weakly barred, +64 the Large Magellanic Cloud, +128 the Small
 import { gzipSync } from 'node:zlib';
 import { fetchSource, readCsv, readTsv, writeOut, eq2xyz, sexa, DEG } from './lib.mjs';
 import { SOURCES } from './sources.mjs';
@@ -67,6 +67,8 @@ export async function bakeGalaxies(opts) {
   const det = [], names = [], used = new Set();
   let noDist = 0, fromUngc = 0, fromCf = 0, fromGlade = 0, fromFlow = 0;
   const push = (name, label, x, y, z, absmag, type, radius, n, q) => {
+    // the Magellanic Clouds are the two irregulars we know well enough to shape individually: bit 6 marks the Large, bit 7 the Small (the renderer reads them)
+    if (name === 'Large Magellanic Cloud') type = 9 | 64; else if (name === 'Small Magellanic Cloud') type = 9 | 128;
     det.push({ x, y, z, absmag, type, radius, n, q, seed: hash(name) }); names.push([name, label ? 1 : 0]);
   };
   push('Milky Way', true, ...MW.centre, MW.absmag, MW.type, MW.radius, MW.pole, 0.6);
