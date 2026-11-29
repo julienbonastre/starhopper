@@ -91,6 +91,39 @@ fn ringProf(r: f32, fw: f32) -> vec4f {
   let col = mix(mix(cc, bc, smoothstep(88000.0, 96000.0, km)), ac, smoothstep(116000.0, 123000.0, km)) * (1.0 + 0.12 * rl * fine);
   return vec4f(col, al);
 }
+// Ringshine: the light the rings throw onto the globe's night side. One band of the rings (mean radius r and width dr in
+// planet radii, opacity op, brightness cb) is summed round its circle: each element radiates like the ring pixel does
+// (reflection if the globe's point sits on the Sun's side of the plane, the light that gets through if not), is dropped when
+// it is under the horizon of the point or inside the planet's shadow, and reaches the point as cos(point) cos(ring) / d^2.
+fn ringBand(n: vec3f, s: vec3f, ex: vec3f, ey: vec3f, l: vec3f, lq: vec3f, r: f32, dr: f32, op: f32, cb: f32, sunSide: bool, sunF: f32) -> f32 {
+  var acc = 0.0;
+  let lum = 2.0 * cb * select((0.06 + 1.1 * op * (1.0 - op)) * sunF, op * sunF, sunSide);
+  for (var a = 0; a < 12; a++) {
+    let th = (f32(a) + 0.5) * 0.5235988;
+    let q = (ex * cos(th) + ey * sin(th)) * r;
+    let v = q - n; let d2 = dot(v, v); let vh = v * inverseSqrt(d2);
+    let cn = max(dot(n, vh), 0.0); let cr = abs(dot(vh, s));
+    let facing = select(0.0, 1.0, dot(q, l) < 0.0);
+    let sd = length(cross(q, lq)) / length(lq);
+    let sh = 1.0 - facing * (1.0 - smoothstep(0.85, 1.15, sd));
+    acc += cn * cr / d2 * sh;
+  }
+  return acc * lum * r * dr * 0.5235988 / 3.14159265;
+}
+fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
+  let ls = dot(l, s);
+  let sunSide = dot(n, s) * ls > 0.0;
+  let sunF = 0.25 + 0.75 * abs(ls);
+  let k = 1.0 / 0.902 - 1.0; let lq = l + s * (k * ls);
+  let ex = normalize(cross(s, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(s.x) > 0.9)));
+  let ey = cross(s, ex);
+  let u = 1.0 / 58232.0;
+  var e = ringBand(n, s, ex, ey, l, lq, 83300.0 * u, 17300.0 * u, 0.12, 0.35, sunSide, sunF);
+  e += ringBand(n, s, ex, ey, l, lq, 98500.0 * u, 13000.0 * u, 0.9, 0.55, sunSide, sunF);
+  e += ringBand(n, s, ex, ey, l, lq, 111300.0 * u, 12600.0 * u, 0.9, 0.5, sunSide, sunF);
+  e += ringBand(n, s, ex, ey, l, lq, 129500.0 * u, 14600.0 * u, 0.6, 0.5, sunSide, sunF);
+  return e;
+}
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   var out = vec3f(0.0);
   var alpha = 0.0;
@@ -199,6 +232,11 @@ fn ringProf(r: f32, fw: f32) -> vec4f {
           let rough = (0.86 + 0.28 * vnoise(n * 23.0)) * (0.92 + 0.16 * vnoise(n * 71.0));
           body = i.col.rgb * mix(0.5, 1.0, sea) * rough * 1.5 * max(lit, 0.0) * (0.8 + 0.2 * mu);
         }
+      }
+      // ringshine on the dark side of a ringed planet, tinted by its own surface; gone where the Sun lights the ground
+      if (i.psf.z > 0.0 && lit < 0.12) {
+        let rs = ringshine(n, l, i.ring.xyz) * (1.0 - smoothstep(-0.05, 0.12, lit));
+        body += select(i.col.rgb * 1.7, t * 1.9, i.mapped > 0.5) * rs * (0.3 + 0.7 * mu);
       }
       // soften the limb over a pixel, so that a small disc is round and not a few square steps
       let ew = max(0.5, 1.7 * i.psf.y); cover = smoothstep(-ew, ew, (1.0 - sqrt(p2)) * i.col.a); body *= cover;
