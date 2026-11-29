@@ -33,12 +33,47 @@ const UP = FS_TRI + /*wgsl*/`
      + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, 1.0), 0.0).rgb + textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 1.0), 0.0).rgb;
   return vec4f(c / 16.0, 1.0);
 }`;
+// When the scene is rendered below the screen's resolution, the final pass is also the upscale. Plain bilinear stair-steps
+// edges and smears detail; this is a Catmull-Rom filter in five taps (a sharper kernel than bilinear), held within the range
+// of the four nearest texels so that a star or the Sun cannot ring or grow a halo.
+const SHARP = /*wgsl*/`
+fn cmp(v: vec3f) -> vec3f { return v / (1.0 + max(v.x, max(v.y, v.z))); }
+fn ex(v: vec3f) -> vec3f { return v / (1.0 - min(max(v.x, max(v.y, v.z)), 0.9995)); }
+fn tx(uv: vec2f) -> vec3f { return cmp(textureSampleLevel(src, smp, uv, 0.0).rgb); }
+fn ld(p: vec2i) -> vec3f { return cmp(textureLoad(src, p, 0).rgb); }
+fn scene(uv: vec2f) -> vec3f {
+  let dims = vec2f(textureDimensions(src));
+  let pos = uv * dims;
+  let c = floor(pos - 0.5) + 0.5;
+  let f = pos - c;
+  let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  let w3 = f * f * (-0.5 + 0.5 * f);
+  let w12 = w1 + w2;
+  let t0 = (c - 1.0) / dims;
+  let t3 = (c + 2.0) / dims;
+  let t12 = (c + w2 / w12) / dims;
+  var r = tx(vec2f(t12.x, t0.y)) * (w12.x * w0.y)
+        + tx(vec2f(t0.x, t12.y)) * (w0.x * w12.y)
+        + tx(t12) * (w12.x * w12.y)
+        + tx(vec2f(t3.x, t12.y)) * (w3.x * w12.y)
+        + tx(vec2f(t12.x, t3.y)) * (w12.x * w3.y);
+  r = r / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
+  let hi = vec2i(textureDimensions(src)) - 1;
+  let p = vec2i(c - 0.5);
+  let a = ld(clamp(p, vec2i(0), hi));
+  let b = ld(clamp(p + vec2i(1, 0), vec2i(0), hi));
+  let d = ld(clamp(p + vec2i(0, 1), vec2i(0), hi));
+  let e = ld(clamp(p + vec2i(1, 1), vec2i(0), hi));
+  return ex(clamp(r, min(min(a, b), min(d, e)), max(max(a, b), max(d, e))));
+}`;
 const FINAL = FS_TRI + /*wgsl*/`
 @group(0) @binding(2) var bloom: texture_2d<f32>;
 @group(0) @binding(3) var<uniform> P: vec4f;   // bloom strength, time, unused, unused
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
-  var c = textureSampleLevel(src, smp, i.uv, 0.0).rgb + textureSampleLevel(bloom, smp, i.uv, 0.0).rgb * P.x;
+  var c = SCENE + textureSampleLevel(bloom, smp, i.uv, 0.0).rgb * P.x;
   c = c * c / (c + 0.020);                  // toe: keeps the sky black under the faint diffuse light
   c = 1.0 - exp(-c);                        // filmic shoulder: bright cores go to white, colours stay in the skirts
   c = pow(c, vec3f(1.0 / 2.2));
@@ -54,12 +89,15 @@ export function initPost(gpu, quality) {
     fragment: { module: device.createShaderModule({ code }), entryPoint: 'fs', targets: [{ format: fmt, blend }] },
   });
   const add = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } };
-  const down = mk(DOWN, HDR), up = mk(UP, HDR, add), fin = mk(FINAL, format);
+  const down = mk(DOWN, HDR), up = mk(UP, HDR, add);
+  const fin = mk(FINAL.replace('SCENE', 'textureSampleLevel(src, smp, i.uv, 0.0).rgb'), format), finUp = mk(SHARP + FINAL.replace('SCENE', 'scene(i.uv)'), format);
+  let upscale = false, finUpBind;
   const prm = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), prmData = new Float32Array(4);
   let scene, sceneView, mips = [], downBind = [], upBind = [], finBind, attach;
   const MIPS = quality.bloomMips;
 
-  function resize(w, h) {
+  function resize(w, h, ow = w, oh = h) {
+    upscale = ow !== w || oh !== h;
     scene?.destroy(); mips.forEach((m) => m.tex.destroy());
     scene = device.createTexture({ size: [w, h], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     sceneView = scene.createView();
@@ -74,6 +112,7 @@ export function initPost(gpu, quality) {
     for (let i = 0; i < MIPS; i++) downBind.push(bg(down, i ? mips[i - 1].view : sceneView));
     for (let i = MIPS - 1; i > 0; i--) upBind.push(bg(up, mips[i].view));
     finBind = device.createBindGroup({ layout: fin.getBindGroupLayout(0), entries: [{ binding: 0, resource: sceneView }, { binding: 1, resource: smp }, { binding: 2, resource: mips[0].view }, { binding: 3, resource: { buffer: prm } }] });
+    finUpBind = device.createBindGroup({ layout: finUp.getBindGroupLayout(0), entries: [{ binding: 0, resource: sceneView }, { binding: 1, resource: smp }, { binding: 2, resource: mips[0].view }, { binding: 3, resource: { buffer: prm } }] });
     // render pass descriptors are built once and reused every frame
     attach = {
       scene: { colorAttachments: [{ view: sceneView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] },
@@ -89,7 +128,7 @@ export function initPost(gpu, quality) {
     prmData[0] = strength; prmData[1] = time; queue.writeBuffer(prm, 0, prmData);
     attach.fin.colorAttachments[0].view = target;
     attach.fin.timestampWrites = timestampWrites;
-    tri(enc, attach.fin, fin, finBind);
+    tri(enc, attach.fin, upscale ? finUp : fin, upscale ? finUpBind : finBind);
   }
   return { resize, run, sceneAttach: () => attach.scene };
 }
