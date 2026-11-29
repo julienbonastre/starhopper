@@ -4,6 +4,7 @@
 // The same light model, normalised to the catalogued luminosity, is used at every tier so they cross-fade cleanly.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
+import { drawLattice } from './cull.js';
 
 // Value noise, read from a small repeating 3D texture of random values (one filtered fetch instead of eight hashes).
 // The fill-star shader never asks for detail, so it gets a stub and needs no texture.
@@ -641,7 +642,7 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     return { c, level, data, f: new Float32Array(data), i: new Int32Array(data), buf, bind: device.createBindGroup({ layout: fl2, entries: [{ binding: 0, resource: { buffer: buf } }] }) };
   });
   const FN = quality.fillGrid;
-  let fillOn = false;
+  let fillOn = false, fillDrawn = 0, fillAll = 0, tanX = 1, tanY = 1;
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   let volTex, volAttach, blitBind;
   function resize(w, h) {
@@ -698,8 +699,16 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     let host = -1;
     for (let s = 0, k = 0; s < 4; s++) { if (volId[s] < 0) continue; if (volId[s] === near.id && near.dist < 1.8 * f[near.id * 10 + 4]) host = k; k++; }
     fillOn = host >= 0;
+    // the sides of the view, pushed out by the widest sprite a fill star can have (96 CSS pixels): only the part of
+    // the fill lattice that is in view is drawn (see cull.js)
+    tanY = Math.tan(cam.fov / 2) * (1 + 96 / (H / pxScale * 0.5)); tanX = Math.tan(cam.fov / 2) * (W / H + 96 / (H / pxScale * 0.5));
     if (fillOn) for (const L of fills) {
       const c = L.c.size;
+      // In the Milky Way the fill shows only stars the catalogue cannot have: fainter than magnitude 10 as seen from
+      // the Sun. Close to the Sun the whole lattice of a class can lie inside the catalogue's reach, and then none of
+      // its stars would be drawn: the class is left out. (The faintest star of a class is 1.5 magnitudes below its
+      // mean; the lattice reaches half its width along each axis.)
+      L.off = near.id === 0 && (Math.hypot(px, py, pz) + 1.7321 * (FN / 2) * c) * 1.02 < 10 ** ((15 - L.c.mag - 1.5) / 5);
       for (let a = 0; a < 3; a++) { const g = cam.p[a] / c, q = Math.floor(g); L.i[a] = q; L.f[4 + a] = g - q; L.f[8 + a] = -cam.p[a]; }
       L.i[3] = FN; L.f[7] = c; L.f[11] = L.c.mag;
       L.i[12] = L.c.per; L.i[13] = L.level; L.f[14] = L.c.dens * c * c * c / L.c.per; L.f[15] = fillGain;
@@ -742,9 +751,14 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
   }
   function draw(pass, hadVol, skip) {
     if (hadVol) { pass.setPipeline(blit); pass.setBindGroup(0, blitBind); pass.draw(3); }
-    if (fillOn && !skip.fill) { pass.setPipeline(fillPipe); pass.setBindGroup(0, vBind); for (const L of fills) { pass.setBindGroup(1, L.bind); pass.draw(4, FN * FN * FN * L.c.per); } }
+    if (fillOn && !skip.fill) {
+      pass.setPipeline(fillPipe); pass.setBindGroup(0, vBind); fillDrawn = 0; fillAll = 0;
+      for (const L of fills) { fillAll += FN * FN * FN * L.c.per; if (L.off && !skip.nocull) continue; pass.setBindGroup(1, L.bind); if (skip.nocull) { pass.draw(4, FN * FN * FN * L.c.per); fillDrawn += FN * FN * FN * L.c.per; } else fillDrawn += drawLattice(pass, FN, L.c.per, L.c.size, L.f[4], L.f[5], L.f[6], cam.fwd, cam.right, cam.up, tanX, tanY); }
+    } else if (!fillOn) fillDrawn = fillAll = 0;
     if (skip.imp) return;
     pass.setPipeline(impostor); pass.setBindGroup(0, gBind); pass.setBindGroup(1, lBind); pass.setVertexBuffer(0, inst); pass.draw(4, N);
   }
-  return { noise: { view: noiseView, sampler: noiseSmp }, update, drawVolumes, draw, resize, near, normal: (i, a) => f[i * 10 + 5 + a], names: meta.names, count: N, pos, radius: (i) => f[i * 10 + 4], absmag: (i) => (u[i * 10 + 3] >>> 16) * 0.001 - 40 };
+  // fill: fill-star instances submitted in the last frame, of fillAll in the lattice; imp: galaxy impostors
+  const counts = { fill: 0, fillAll: 0, imp: N };
+  return { noise: { view: noiseView, sampler: noiseSmp }, stats: () => { counts.fill = fillOn ? fillDrawn : 0; counts.fillAll = fillOn ? fillAll : 0; return counts; }, update, drawVolumes, draw, resize, near, normal: (i, a) => f[i * 10 + 5 + a], names: meta.names, count: N, pos, radius: (i) => f[i * 10 + 4], absmag: (i) => (u[i * 10 + 3] >>> 16) * 0.001 - 40 };
 }

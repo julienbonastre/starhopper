@@ -4,6 +4,7 @@
 // catalogue has run out for that class: far away, and behind the plane of the Milky Way, which hides the sky.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
+import { drawLattice } from './cull.js';
 import { NGP } from './poses.js';
 import { redshiftAt, Z_FIRST } from './cosmo.js';
 
@@ -83,6 +84,8 @@ const CLASSES = [
   { mag: -22.2, size: 9.6e7, per: 12, dens: 8e-6, lo: 1.6e8, hi: 2.7e8 },
 ];
 
+const PER = CLASSES.reduce((n, c) => n + c.per, 0);
+
 export function initBeyond(gpu, globalsBuf, noise, grid = 28) {
   const { device, queue } = gpu;
   const module = device.createShaderModule({ code: SHADER });
@@ -98,10 +101,14 @@ export function initBeyond(gpu, globalsBuf, noise, grid = 28) {
     const data = new ArrayBuffer(96), buf = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     return { c, level, data, f: new Float32Array(data), i: new Int32Array(data), buf, bind: device.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: { buffer: buf } }] }) };
   });
-  let on = false;
+  let on = false, drawn = 0, tanX = 1, tanY = 1;
   // gain: the same lift the catalogued galaxy points get in the voids. Nothing is drawn from inside a galaxy.
-  function update(gain) {
+  // aspect and cssH (the view's shape, and its height in CSS pixels) are for leaving out the part of each lattice that
+  // is off screen; without them everything is drawn
+  function update(gain, aspect, cssH) {
     on = gain > 1.3; if (!on) return;
+    // the sides of the view, pushed out by the widest sprite there is here (24 CSS pixels)
+    const t = Math.tan(cam.fov / 2), m = aspect ? 24 * t / (cssH * 0.5) : 0; tanY = aspect ? t + m : 0; tanX = t * aspect + m;
     for (const L of levels) {
       const c = L.c.size;
       for (let a = 0; a < 3; a++) { const g = cam.p[a] / c, q = Math.floor(g); L.i[a] = q; L.f[4 + a] = g - q; L.f[8 + a] = cam.p[a]; L.f[20 + a] = NGP[a]; }
@@ -113,7 +120,12 @@ export function initBeyond(gpu, globalsBuf, noise, grid = 28) {
   function draw(pass) {
     if (!on) return;
     pass.setPipeline(pipeline); pass.setBindGroup(0, bind);
-    for (const L of levels) { pass.setBindGroup(1, L.bind); pass.draw(4, grid * grid * grid * L.c.per); }
+    drawn = 0;
+    for (const L of levels) {
+      pass.setBindGroup(1, L.bind);
+      if (tanY) drawn += drawLattice(pass, grid, L.c.per, L.c.size, L.f[4], L.f[5], L.f[6], cam.fwd, cam.right, cam.up, tanX, tanY);
+      else { pass.draw(4, grid * grid * grid * L.c.per); drawn += grid * grid * grid * L.c.per; }
+    }
   }
-  return { update, draw };
+  return { update, draw, on: () => on, drawn: () => (on ? drawn : 0), all: () => (on ? grid * grid * grid * PER : 0) };
 }

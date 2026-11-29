@@ -1,5 +1,5 @@
 // Starhopper: start-up, the frame loop and the HUD
-import { $, initGpu, GLOBALS_SIZE } from './gpu.js';
+import { $, initGpu, initTimer, GLOBALS_SIZE } from './gpu.js';
 import { cam, basis, lookQuat, PC_LY, PC_AU, C_PC_S } from './camera.js';
 import { flight, initInput, updateFlight, flyTo, cancelGoto } from './flight.js';
 import { quality, LEVEL, MOBILE, NAMES, ORIGIN, keep, save } from './quality.js';
@@ -22,6 +22,7 @@ import { redshiftAt, lookback, distanceAt, EDGE, Z_FIRST } from './cosmo.js';
 import { initExo, orbitAU, orbitPlane, AU_PC, RE_PC, REACH } from './exo.js';
 import { initCmb } from './cmb.js';
 import { initQuasars } from './quasars.js';
+import { createPacer } from './pace.js';
 
 const body = document.body, canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -73,20 +74,30 @@ async function main() {
   const bodies = initBodies(gpu, globalsBuf, base, jd, gal.noise, LEVEL === 0 ? 0 : 2048);
 
   const state = { frozen: false, shot: null, snap: 1, frames: 0, skip: {} };   // skip: passes left out, for profiling
+  // ?off=stars,fill,... leaves passes out, to read what each costs off the total where the GPU cannot time its passes.
+  // The names are the ones in the README; each maps to the switches the frame loop tests.
+  {
+    const OFF = { stars: ['stars'], galaxies: ['imp', 'galPts'], fill: ['fill'], quasars: ['qso'], volume: ['vol'], nebulae: ['deep'], post: ['bloom'], upscale: ['upscale'], bodies: ['bodies'], labels: ['labels', 'lines'], beyond: ['beyond'], cmb: ['cmb'], web: ['web'], cull: ['nocull'] };
+    for (const n of (params.get('off') || '').split(',')) for (const k of OFF[n.trim()] || []) state.skip[k] = 1;
+  }
   // ---- view state
   // ?scale=0.45 pins the render scale (and switches the adaptive controller off): for looking at what a phone that sits low sees
   const forced = +params.get('scale') || 0;
   let resScale = forced ? Math.max(0.2, Math.min(1, forced)) : quality.startScale, W = 0, H = 0, pxScale = 1, OW = 0, OH = 0;
+  // which rate to aim for, and what resolution and star limit to trade for it: see pace.js. ?fps=60 pins the rate.
+  const pacer = createPacer({ startScale: quality.startScale, adapt: !gpu.offscreen && !forced && !params.has('fixed'), fps: +params.get('fps') || 0 });
   const resize = () => {
     const dpr = Math.min(devicePixelRatio || 1, 3);
-    let s = dpr * resScale;
     const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    // where the tier's pixel cap bites, a scale above it changes nothing: the policy is told, so that its first step down is a real one
+    if (pacer.adapt && cw * ch > 0) { pacer.limit(Math.sqrt(quality.maxPixels / (cw * ch)) / dpr); resScale = pacer.scale; }
+    let s = dpr * resScale;
     if (cw * ch * s * s > quality.maxPixels) s = Math.sqrt(quality.maxPixels / (cw * ch));
     const w = Math.max(2, Math.round(cw * s)), h = Math.max(2, Math.round(ch * s));
     // the canvas keeps the display's own resolution (up to 4K) and the scene is upscaled into it by the final pass,
     // instead of leaving the browser to stretch a small canvas
     let ow = w, oh = h;
-    if (!params.has('rawcanvas') && w < cw * dpr - 1 && cw * ch * dpr * dpr <= 3840 * 2160) { ow = Math.round(cw * dpr); oh = Math.round(ch * dpr); }
+    if (!params.has('rawcanvas') && !state.skip.upscale && w < cw * dpr - 1 && cw * ch * dpr * dpr <= 3840 * 2160) { ow = Math.round(cw * dpr); oh = Math.round(ch * dpr); }
     if (w === W && h === H && ow === OW && oh === OH) return;
     W = w; H = h; OW = canvas.width = ow; OH = canvas.height = oh; pxScale = w / cw;
     post.resize(W, H, OW, OH); gal.resize(W, H);
@@ -160,6 +171,7 @@ async function main() {
 
   const magCap = +(params.get('mag') || 13);   // ?mag=6 caps the faintest star drawn (keeps software test rigs fast)
   let exposureBase = 32, exposure = 32, showPerf = params.has('perf'), hudT = 0;   // ?perf shows the H panel from the start (a phone has no H key)
+  const split = +params.get('perf') >= 2;   // ?perf=2: the scene pass is split up, one pass per layer, so that each can be timed
   $('perf').hidden = !showPerf;
   const E_THRESH = 0.0035 * 2 * Math.PI * 0.62 * 0.62;   // energy at which a star is culled (see stars.js)
   const E_MAX = 2 * Math.PI * 2.6 * 26 * 26;             // energy at which a star sprite stops growing
@@ -504,14 +516,23 @@ async function main() {
     { const i = deep.find('Great Orion Nebula'); if (i >= 0) { const c = [deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2)], n = Math.hypot(...c), k = 1 - deep.radius(i) * 0.55 / n; place(3, { p: [c[0] * k, c[1] * k, c[2] * k], at: c, up: [0, 0, 1] }); } }
   });
 
-  // ---- GPU timing (timestamp queries, read back a frame or two late) and resolution scaling to hold the frame rate
-  const ts = gpu.hasTS ? { set: device.createQuerySet({ type: 'timestamp', count: 2 }), resolve: device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), read: device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false } : null;
-  const tsBegin = ts && { querySet: ts.set, beginningOfPassWriteIndex: 0 }, tsEnd = ts && { querySet: ts.set, endOfPassWriteIndex: 1 };
-  const gpuFail = () => { ts.busy = false; };
-  const gpuDone = () => { const a = new BigInt64Array(ts.read.getMappedRange()); const ms = Number(a[1] - a[0]) / 1e6; ts.read.unmap(); ts.busy = false; if (ms > 0 && ms < 500) { gpuMs += (ms - gpuMs) * 0.1; if (bench) { bench.gpu.push(ms); bench.at.push(performance.now()); } } };
-  let gpuMs = 0, frameMs = 8, bench = null, scaleT = 0, period = 1 / 30, dtK = 0, winN = 0, winLate = 0, holdT = 0, hold = 6, calm = 0, adaptMag = 0;
+  // ---- GPU timing (timestamp queries, a pair per pass, read back a frame or two late) and the pacing policy
+  const T_VOL = 0, T_SCENE = 1, T_SKY = 2, T_FILL = 3, T_GAL = 4, T_NEB = 5, T_FAR = 6, T_BEYOND = 7, T_QSO = 8, T_STARS = 9, T_BODIES = 10, T_LABELS = 11, T_BLOOM = 12, T_FINAL = 13;
+  const tm = gpu.hasTS ? initTimer(device, ['volume', 'scene', 'sky', 'fill', 'galaxies', 'nebulae', 'far gal', 'beyond', 'quasars', 'stars', 'bodies', 'labels', 'bloom', 'final']) : null;
+  let gpuMs = 0, frameMs = 8, bench = null;
+  if (tm) tm.onTotal = (ms) => { gpuMs += (ms - gpuMs) * 0.1; if (bench) { bench.gpu.push(ms); bench.at.push(performance.now()); } };
+  // the scene pass: one pass, or (?perf=2) a pass per layer, each with its own pair of timestamps
+  const R = { enc: null, pass: null, timed: false, n: 0 }, ONLY_BLIT = { fill: 1, imp: 1 }, ONLY_FILL = { imp: 1, nocull: 0 }, ONLY_IMP = { fill: 1 };
+  const seg = (slot) => {
+    if (R.n && !split) return;
+    if (R.n) R.pass.end();
+    const d = R.n++ ? post.sceneMore() : post.sceneAttach();
+    d.timestampWrites = R.timed ? tm.slot(split ? slot : T_SCENE) : undefined;
+    R.pass = R.enc.beginRenderPass(d);
+  };
+  const viewS = { aspect: 1, cssH: 1, energy: 1, streak: 0 }, viewG = { aspect: 1, cssH: 1, energy: 1, streak: 0 };   // what the point layers need to leave out tiles that are off screen
+  let lastRaf = performance.now();
   let last = performance.now(), time = 0, frames = 0, fpsT = 0, fps = 0, cpuMs = 0;
-  const dts = new Float32Array(128), dtSort = new Float32Array(128);
   let busy = false, exoFade = 0, conFade = 0, nameFade = 0, labelT = 1, pointGain = 1, procFade = 1;
   let starCtx = 1;
   const trail = new Float64Array(3), trailP = new Float64Array(3), rode = new Float64Array(3);   // streak vector, last camera place, how far a planet carried the camera this frame
@@ -519,8 +540,10 @@ async function main() {
   const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   function frame(now) {
     requestAnimationFrame(frame);
+    pacer.raf((now - lastRaf) / 1000); lastRaf = now;
+    if (document.hidden || busy) { last = now; return; }
+    if (pacer.skip((now - last) / 1000 + 0.0005)) return;   // aiming for a whole fraction of the display's rate: this refresh is sat out
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
-    if (document.hidden || busy) return;
     state.frames++;
     const t0 = performance.now();
     time += dt;
@@ -600,13 +623,19 @@ async function main() {
     // catalogue stars keep their in-galaxy exposure: seen from outside they must not outshine the galaxy they sit in
     const starGain = Math.min(1, exposureBase / exposure * 1.0) ** 0.85;
     procFade += ((show.proc ? 1 : 0) - procFade) * (1 - Math.exp(-dt * 5));
-    const magLimit = Math.min(magCap, -2.5 * Math.log10(E_THRESH / (exposure * starGain)) + quality.magBias + adaptMag);
+    const adaptMag = pacer.mag, magLimit = Math.min(magCap, -2.5 * Math.log10(E_THRESH / (exposure * starGain)) + quality.magBias + adaptMag);
     const galLimit = -2.5 * Math.log10(E_THRESH * 2.6 / (exposure * pointGain)) + quality.magBias + adaptMag;
     curMag = magLimit; curGal = galLimit;
-    stars.update(magLimit);
-    galPts.update(galLimit);
+    // tiles that are off screen are not drawn (their sprites' reach and, at speed, their streaks allowed for)
+    {
+      const cssH = H / pxScale, moved = !show.trails || state.snap || dt <= 0 ? 0 : Math.max(Math.hypot(gf[20], gf[21], gf[22]), Math.hypot(cam.p[0] - trailP[0], cam.p[1] - trailP[1], cam.p[2] - trailP[2]) * 0.033 / dt);
+      viewS.aspect = viewG.aspect = W / H; viewS.cssH = viewG.cssH = cssH; viewS.streak = viewG.streak = moved * cssH * 0.5 / Math.tan(cam.fov / 2);
+      viewS.energy = exposure * starGain; viewG.energy = exposure * pointGain;
+    }
+    stars.update(magLimit, state.skip.nocull ? undefined : viewS);
+    galPts.update(galLimit, state.skip.nocull ? undefined : viewG);
     gal.update(W, H, pxScale, pointGain, starGain);
-    beyond.update(pointGain);
+    if (state.skip.nocull) beyond.update(pointGain); else beyond.update(pointGain, W / H, H / pxScale);
     cmb.update(dt);
     qso.update(dt, pxScale);
     // the web's glow belongs to the largest scale only: megaparsecs from the nearest catalogued galaxy
@@ -694,58 +723,54 @@ async function main() {
 
     const enc = device.createCommandEncoder();
     // the GPU timer runs from the first pass of the frame (the volume pass when there is one) to the last
-    const timed = ts && !ts.busy && (bench || showPerf || (state.frames & 3) === 0), sk = state.skip;
-    const hadVol = !sk.vol && gal.drawVolumes(enc, timed ? tsBegin : undefined, sk.deep ? null : deep, web);
-    const sceneDesc = post.sceneAttach(); sceneDesc.timestampWrites = timed && !hadVol ? tsBegin : undefined;
-    const pass = enc.beginRenderPass(sceneDesc);
-    if (!sk.cmb) cmb.draw(pass);          // the wall at the edge of the map, behind everything
-    if (!sk.gal) gal.draw(pass, hadVol, sk);
-    if (!sk.deep) deep.draw(pass);
-    if (!sk.galPts) galPts.draw(pass, pointGain);
-    if (!sk.beyond) beyond.draw(pass);
-    if (!sk.qso) qso.draw(pass);
-    if (!sk.lines) lines.draw(pass);
-    if (!sk.stars) stars.draw(pass, starGain);
-    markers.draw(pass);
-    exoSys.draw(pass);
-    if (!sk.bodies) bodies.draw(pass);
-    if (!sk.labels) labels.draw(pass);
-    pass.end();
-    post.run(enc, gpu.offscreen ? offView : gpu.ctx.getCurrentTexture().createView(), time, 0.13, timed ? tsEnd : undefined);
-    if (timed) { enc.resolveQuerySet(ts.set, 0, 2, ts.resolve, 0); enc.copyBufferToBuffer(ts.resolve, 0, ts.read, 0, 16); }
+    const timed = tm && !tm.busy && (bench || showPerf || (state.frames & 3) === 0), sk = state.skip;
+    if (timed) tm.start();
+    const hadVol = !sk.vol && gal.drawVolumes(enc, timed ? tm.slot(T_VOL) : undefined, sk.deep ? null : deep, web);
+    if (timed && !hadVol) tm.drop(T_VOL);
+    R.enc = enc; R.timed = timed; R.n = 0;
+    if (!split) {
+      seg(T_SCENE); const pass = R.pass;
+      if (!sk.cmb) cmb.draw(pass);          // the wall at the edge of the map, behind everything
+      if (!sk.gal) gal.draw(pass, hadVol, sk);
+      if (!sk.deep) deep.draw(pass);
+      if (!sk.galPts) galPts.draw(pass, pointGain);
+      if (!sk.beyond) beyond.draw(pass);
+      if (!sk.qso) qso.draw(pass);
+      if (!sk.lines) lines.draw(pass);
+      if (!sk.stars) stars.draw(pass, starGain);
+      markers.draw(pass);
+      exoSys.draw(pass);
+      if (!sk.bodies) bodies.draw(pass);
+      if (!sk.labels) labels.draw(pass);
+    } else {
+      // the same draws in the same order, a pass per layer. Each extra pass costs a tile-based GPU a load and a
+      // store of the scene target, so the total is higher than in normal running: read the split, not the sum.
+      seg(T_SKY); if (!sk.cmb) cmb.draw(R.pass); if (!sk.gal) gal.draw(R.pass, hadVol, ONLY_BLIT);
+      if (!sk.gal && !sk.fill) { seg(T_FILL); ONLY_FILL.nocull = sk.nocull; gal.draw(R.pass, false, ONLY_FILL); }
+      if (!sk.gal && !sk.imp) { seg(T_GAL); gal.draw(R.pass, false, ONLY_IMP); }
+      if (!sk.deep) { seg(T_NEB); deep.draw(R.pass); }
+      if (!sk.galPts) { seg(T_FAR); galPts.draw(R.pass, pointGain); }
+      if (!sk.beyond && beyond.on()) { seg(T_BEYOND); beyond.draw(R.pass); }
+      if (!sk.qso && qso.on()) { seg(T_QSO); qso.draw(R.pass); }
+      seg(T_STARS); if (!sk.lines) lines.draw(R.pass); if (!sk.stars) stars.draw(R.pass, starGain);
+      seg(T_BODIES); markers.draw(R.pass); exoSys.draw(R.pass); if (!sk.bodies) bodies.draw(R.pass);
+      if (!sk.labels) { seg(T_LABELS); labels.draw(R.pass); }
+    }
+    R.pass.end();
+    const tb = timed && !sk.bloom;
+    post.run(enc, gpu.offscreen ? offView : gpu.ctx.getCurrentTexture().createView(), time, 0.13, timed ? tm.slot(T_FINAL) : undefined, tb ? tm.open(T_BLOOM) : undefined, tb ? tm.close(T_BLOOM) : undefined, !sk.bloom);
+    if (timed) tm.finish(enc);
     queue.submit([enc.finish()]);
-    if (timed) { ts.busy = true; ts.read.mapAsync(GPUMapMode.READ).then(gpuDone, gpuFail); }
+    if (timed) tm.collect();
     if (gpu.offscreen) { busy = true; queue.onSubmittedWorkDone().then(() => { busy = false; }); } // software rigs: never queue frames
     if (state.shot) { const r = state.shot; state.shot = null; r(); }
 
     cpuMs += (performance.now() - t0 - cpuMs) * 0.05;
-    // Hold the display's frame rate by trading resolution. GPU time alone cannot steer this: an idle GPU clocks
-    // down and reports long times for light frames. So the evidence for stepping down is frames actually missed
-    // while the GPU is busy; stepping back up is tried whenever frames have been on time for a while, with a
-    // hold after each retreat that doubles if the same step fails again.
-    if (dt > 0) {
-      frameMs += (dt * 1000 - frameMs) * 0.05;
-      dts[dtK++ & 127] = dt; winN++; if (dt > period * 1.6) winLate++;
-      if (bench) bench.frame.push(dt * 1000);
-    }
-    scaleT += dt; holdT -= dt;
-    if (scaleT > 1.5) {
-      const late = winLate / Math.max(1, winN), budget = period * 1000;
-      scaleT = 0; winN = winLate = 0;
-      // the display's refresh period: the median of recent frame intervals (they jitter a couple of ms either way).
-      // Only ever revised downward, so a slow spell is not mistaken for a slower display.
-      if (dtK >= 128) { dtSort.set(dts); dtSort.sort(); if (dtSort[64] < period) period = dtSort[64]; }
-      if (!gpu.offscreen && !forced && !params.has('fixed')) {
-        if (late > 0.04 && gpuMs > budget * 0.55 && (resScale > 0.45 || adaptMag > -2)) {
-          // resolution first; once that is as low as it goes, fewer (fainter) stars, a quarter magnitude at a time
-          if (resScale > 0.6 || adaptMag <= -2) { resScale = Math.max(0.45, resScale * 0.9); resize(); } else adaptMag -= 0.25;
-          holdT = hold; hold = Math.min(60, hold * 2); calm = 0;
-        } else if (late < 0.01) {
-          if (++calm > 20) hold = 6;                                   // long quiet: forget the back-off
-          if (holdT <= 0) { if (adaptMag < 0) adaptMag = Math.min(0, adaptMag + 0.125); else if (resScale < quality.startScale) { resScale = Math.min(quality.startScale, resScale * 1.06); resize(); } }
-        } else calm = 0;
-      }
-    }
+    // Hold a frame rate the device can keep: the display's own, or a whole fraction of it, trading resolution and
+    // then stars for it only while that demonstrably helps. The policy is in pace.js; here it is fed and obeyed.
+    if (dt > 0) { frameMs += (dt * 1000 - frameMs) * 0.05; if (bench) bench.frame.push(dt * 1000); }
+    pacer.frame(dt, tm ? gpuMs : 0);
+    if (pacer.adapt && pacer.scale !== resScale) { resScale = pacer.scale; resize(); }
     frames++; fpsT += dt;
     if (fpsT >= 0.5) { fps = frames / fpsT; frames = 0; fpsT = 0; }
     hudT += dt;
@@ -761,9 +786,26 @@ async function main() {
       $('hn').textContent = bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : zHere > 0 ? 'redshift ' + (zHere < 10 ? zHere.toFixed(2) : zHere.toFixed(0)) + '  \u00b7  ' + lookback(zHere).toFixed(lookback(zHere) < 10 ? 2 : 1) + ' Gyr ago' : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
       if (show.sound) updateSound(Math.max(0, Math.min(1, flight.speed / Math.max(flight.context, 1e-12) / 6)), fromSol < 0.01 ? 0 : fromSol < 1500 ? 1 : fromMW < 60000 ? 2 : fromMW < 1.6e6 ? 3 : 4, Math.max(0, Math.min(1, 1 - Math.log10(Math.max(stars.near.dist, 1e-6) / 1e-4) / 4)));
       if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; }
-      if (showPerf) { const s = stars.stats(), g2 = galPts.stats(); $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\nquality ${NAMES[LEVEL]} (${LEVEL}), ${ORIGIN}\nframe ${frameMs.toFixed(1)} ms of ${(period * 1000).toFixed(1)}\nrender ${W}x${H} -> screen ${OW}x${OH}\nscale ${resScale.toFixed(2)}${forced ? ' (pinned)' : ''}  ${pxScale.toFixed(2)} px/css  mag ${adaptMag.toFixed(2)}\n${s.drawn.toLocaleString()} stars in ${s.tiles} tiles\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.drawn.toLocaleString()} galaxies\n${audioStatsLine()}`; }
+      if (showPerf) {
+        const s = stars.stats(), g2 = galPts.stats(), hz = 1 / pacer.native;
+        vertCount();
+        // the five passes that take longest (with ?perf=2 the scene pass is split into its layers)
+        let passes = tm ? '' : 'no GPU timer here: load with ?off=<pass> and compare gpu ms';
+        if (tm) { top.sort((a, b) => tm.ms[b] - tm.ms[a]); for (let k = 0; k < 5; k++) if (tm.ms[top[k]] >= 0.005) passes += (passes ? '  ' : '') + tm.names[top[k]] + ' ' + tm.ms[top[k]].toFixed(2); }
+        const offs = params.get('off');
+        $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\nquality ${NAMES[LEVEL]} (${LEVEL}), ${ORIGIN}  frame ${frameMs.toFixed(1)} ms of ${(pacer.period * 1000).toFixed(1)}\nrate ${(hz / pacer.div).toFixed(0)} of ${hz.toFixed(0)} Hz  late ${(pacer.late * 100).toFixed(0)}%${pacer.scaleNote ? '  scale ' + pacer.scaleNote : ''}${pacer.magNote ? '  stars ' + pacer.magNote : ''}\nrender ${W}x${H} -> screen ${OW}x${OH}\nscale ${resScale.toFixed(2)}${forced ? ' (pinned)' : ''}  ${pxScale.toFixed(2)} px/css  mag ${adaptMag.toFixed(2)}\nms ${passes}${offs ? '\noff ' + offs : ''}\nverts ${fmtK(verts.total)}: stars ${fmtK(verts.stars)} fill ${fmtK(verts.fill)} far gal ${fmtK(verts.far)}${verts.rest ? ' rest ' + fmtK(verts.rest) : ''}\n${s.seen.toLocaleString()} stars in ${s.seenTiles} tiles (of ${s.drawn.toLocaleString()} in ${s.tiles})\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.seen.toLocaleString()} galaxies (of ${g2.drawn.toLocaleString()})\n${audioStatsLine()}`;
+      }
     }
   }
+  // vertices submitted in the last frame, by layer (four to a sprite): what the vertex stage is asked to do whatever the resolution
+  const verts = { total: 0, stars: 0, fill: 0, far: 0, rest: 0 }, top = Array.from({ length: 14 }, (_, i) => i), fmtK = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : (n / 1e3).toFixed(0) + 'k');
+  const vertCount = () => {
+    const sk = state.skip, g = gal.stats();
+    verts.stars = sk.stars ? 0 : 4 * stars.stats().seen; verts.far = sk.galPts ? 0 : 4 * galPts.stats().seen; verts.fill = sk.gal || sk.fill ? 0 : 4 * g.fill;
+    verts.rest = 4 * ((sk.gal || sk.imp ? 0 : g.imp) + (sk.beyond ? 0 : beyond.drawn()) + (sk.qso ? 0 : qso.drawn()));
+    verts.total = verts.stars + verts.far + verts.fill + verts.rest;
+    return verts;
+  };
   say('Loading the nearest stars', 0.7);
   requestAnimationFrame(frame);
   // ready as soon as the first star tile (the brightest stars everywhere) is in: the rest streams in behind it
@@ -786,9 +828,9 @@ async function main() {
     const legs = [];
     for (let i = 1; i <= POSES.length; i++) { const p = POSES[i % POSES.length]; if (only && !p.name.includes(only)) { if (POSES[(i + 1) % POSES.length].name.includes(only)) { setPose(i % POSES.length); state.snap = 1; await new Promise((r) => setTimeout(r, 1500)); } continue; } const g0 = bench.gpu.length, t0 = performance.now(); flyPose(i % POSES.length, secs); await new Promise((r) => setTimeout(r, secs * 1000 + 300)); const g = bench.gpu.slice(g0); legs.push({ to: p.name, avg: +(g.reduce((x, y) => x + y, 0) / Math.max(1, g.length)).toFixed(2), max: +Math.max(0, ...g).toFixed(2), maxAt: +((bench.at[g0 + g.indexOf(Math.max(0, ...g))] - t0) / 1000).toFixed(2), over: g.filter((x) => x > 8.3).length }); }
     const b = bench; bench = null;
-    const budget = period * 1000;
-    return { frameMs: stat(b.frame), gpuMs: stat(b.gpu), late: b.frame.filter((x) => x > budget * 1.6).length, gpuOver: b.gpu.filter((x) => x > 8.3).length, legs, size: [W, H], scale: resScale, level: LEVEL, mem: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
+    const over = pacer.lateOver * 1000;
+    return { frameMs: stat(b.frame), gpuMs: stat(b.gpu), late: b.frame.filter((x) => x > over).length, rate: [+(1 / pacer.period).toFixed(1), +(1 / pacer.native).toFixed(1)], gpuOver: b.gpu.filter((x) => x > 8.3).length, legs, size: [W, H], scale: resScale, level: LEVEL, mem: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
   };
-  window.SH = { audioLevel: level, audioTest: renderTest, audioStats, flyPose, deep, bodies, pick, target, labels, bench: runBench, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], out: [OW, OH], scale: resScale }), frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, qso, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
+  window.SH = { audioLevel: level, audioTest: renderTest, audioStats, flyPose, deep, bodies, pick, target, labels, bench: runBench, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], out: [OW, OH], scale: resScale, mag: pacer.mag, rate: [+(1 / pacer.period).toFixed(1), +(1 / pacer.native).toFixed(1)], verts: { ...vertCount() }, passes: tm ? Object.fromEntries(tm.names.map((n, i) => [n, +tm.ms[i].toFixed(3)]).filter((e) => e[1] > 0)) : null }), pacer, frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, qso, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
 }
 main().catch((e) => { console.error(e); body.className = 'l e'; $('s').textContent = (e.cause ? '' : 'Failed to start: ') + e.message; });

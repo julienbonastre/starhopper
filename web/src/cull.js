@@ -1,0 +1,37 @@
+// Leaving out what is off screen, before it reaches the GPU. A sprite that is off screen is thrown away by its vertex
+// shader, but only after the shader has run for each of its four corners; hundreds of thousands of them cost a phone's
+// GPU real time whatever the resolution. Tested in tests/cull.test.mjs: nothing that is on screen may be left out.
+
+// Is any part of a box in view? The box is given by its centre relative to the camera and its half-sizes along the
+// world axes; f, r and u are the camera's forward, right and up; tx and ty are the tangents of the half-angles of the
+// view, already widened by how far a sprite reaches past its own point. The view is the four planes through the camera
+// along its sides: a box wholly outside one of them, or wholly behind the camera, is out. (A box can be outside the
+// view and outside none of the planes: it is then kept, which costs a little and never loses anything.)
+export function boxInView(cx, cy, cz, hx, hy, hz, f, r, u, tx, ty) {
+  const z = cx * f[0] + cy * f[1] + cz * f[2];
+  if (z + hx * Math.abs(f[0]) + hy * Math.abs(f[1]) + hz * Math.abs(f[2]) < 0) return false;
+  const x = cx * r[0] + cy * r[1] + cz * r[2], y = cx * u[0] + cy * u[1] + cz * u[2];
+  if (tx * z - x < -(hx * Math.abs(tx * f[0] - r[0]) + hy * Math.abs(tx * f[1] - r[1]) + hz * Math.abs(tx * f[2] - r[2]))) return false;
+  if (tx * z + x < -(hx * Math.abs(tx * f[0] + r[0]) + hy * Math.abs(tx * f[1] + r[1]) + hz * Math.abs(tx * f[2] + r[2]))) return false;
+  if (ty * z - y < -(hx * Math.abs(ty * f[0] - u[0]) + hy * Math.abs(ty * f[1] - u[1]) + hz * Math.abs(ty * f[2] - u[2]))) return false;
+  return ty * z + y >= -(hx * Math.abs(ty * f[0] + u[0]) + hy * Math.abs(ty * f[1] + u[1]) + hz * Math.abs(ty * f[2] + u[2]));
+}
+
+// The instanced lattices (fill stars, galaxies beyond the survey): n cells a side around the camera, per instances to a
+// cell, x fastest, then y, then z; cell k along an axis spans (k - n/2 - frac) to (k - n/2 - frac + 1) cell sizes from
+// the camera, and the shaders fade the outermost layer (k = 0) to nothing. Only the part in view is drawn: the lattice
+// is taken a row at a time (a line of cells along x), rows out of view are left out, and rows that follow one another
+// go in one draw (first instance and count), so a frame makes at most a few dozen draws for each lattice. Returns
+// the number of instances submitted.
+export function drawLattice(pass, n, per, size, fx, fy, fz, f, r, u, tx, ty) {
+  const hx = n * size * 0.5, h = size * 0.5, cx = -fx * size;
+  let start = -1, drawn = 0;
+  for (let kz = 1, row = n; kz <= n; kz++) {
+    const cz = (kz - n / 2 + 0.5 - fz) * size;
+    for (let ky = 0; ky < n; ky++, row++) {
+      if (kz < n && ky > 0 && boxInView(cx, (ky - n / 2 + 0.5 - fy) * size, cz, hx, h, h, f, r, u, tx, ty)) { if (start < 0) start = row; }
+      else if (start >= 0) { pass.draw(4, (row - start) * n * per, 0, start * n * per); drawn += (row - start) * n * per; start = -1; }
+    }
+  }
+  return drawn;
+}

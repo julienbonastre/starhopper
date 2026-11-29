@@ -2,6 +2,7 @@
 // HDR point-sprite pass. A layer is an octree of tiles on its own integer grid (see pipeline/octree.mjs).
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
+import { boxInView } from './cull.js';
 
 const SHADER = /*wgsl*/`
 ${GLOBALS}
@@ -121,9 +122,10 @@ export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
   const layerBuf = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const layerBind = device.createBindGroup({ layout: shared.layerLayout, entries: [{ binding: 0, resource: { buffer: layerBuf } }] });
 
-  const stack = new Int32Array(256), drawId = new Int32Array(MAX_DRAW), drawCount = new Uint32Array(MAX_DRAW), drawDist = new Float64Array(MAX_DRAW);
+  const stack = new Int32Array(256), drawId = new Int32Array(MAX_DRAW), drawCount = new Uint32Array(MAX_DRAW), drawDist = new Float64Array(MAX_DRAW), drawVis = new Uint8Array(MAX_DRAW);
+
   const wantId = new Int32Array(FETCHES);
-  let nDraw = 0, loading = 0, frame = 0, loadedStars = 0, drawnStars = 0, pending = 0;
+  let nDraw = 0, loading = 0, frame = 0, loadedStars = 0, drawnStars = 0, pending = 0, seenStars = 0, seenTiles = 0;
   // the star nearest the camera (found by scanning the loaded tiles a slice at a time)
   const near = { dist: Infinity, x: 0, y: 0, z: 0, absmag: 0, ci: 0.65, tile: -1, k: -1 };
   let scanT = 0, scanK = 0;
@@ -155,13 +157,35 @@ export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
     }
   };
 
+  // Is any sprite of node i (its box, d from the camera at its nearest) on screen? In units of the tangent of the
+  // angle off the axis a sprite reaches a fixed distance past its point, so the sides of the view are pushed out by
+  // the longest reach a sprite of this tile can have: its glare, which only a bright star has (mGlare: the apparent
+  // magnitude at which glare starts), and its streak when the camera is moving fast (four times the streak of a point
+  // dead ahead at the tile's distance: towards the corners of the view the same motion draws a longer one, and the
+  // shader stops at 110 pixels). Tiles are loaded, kept and
+  // scanned for the nearest star whether they are on screen or not: only the draw is skipped, so turning round costs
+  // nothing.
+  let cullOn = false, tanX = 0, tanY = 0, perPx = 0, streak = 0, mGlare = 0;
+  function inView(i, d, mBright) {
+    const h = size[i] * 0.5, m = ((mBright < mGlare ? 132 : 14) + (streak > 0 ? Math.min(112, 4 * streak / Math.max(d, 1e-30)) : 0)) * perPx;
+    return boxInView(ox[i] + h - cam.p[0], oy[i] + h - cam.p[1], oz[i] + h - cam.p[2], h, h, h, cam.fwd, cam.right, cam.up, tanX + m, tanY + m);
+  }
+
   // magLimit: faintest apparent magnitude that still draws. Chooses tiles and, in each, the brightest-first prefix.
-  function update(magLimit) {
+  // view (optional): what is needed to leave out the tiles that are off screen: aspect (width over height), cssH (the
+  // view's height in CSS pixels), energy (exposure times this layer's gain) and streak (how far, in parsecs times CSS
+  // pixels per unit tangent, the camera moved while the shutter was open).
+  function update(magLimit, view) {
     frame++;
     if (ready.length) upload();
     const px = cam.p[0], py = cam.p[1], pz = cam.p[2];
     let sp = 0, nWant = 0;
-    nDraw = 0; drawnStars = 0; pending = 0;
+    nDraw = 0; drawnStars = 0; pending = 0; seenStars = 0; seenTiles = 0;
+    cullOn = !!view;
+    if (cullOn) {
+      tanY = Math.tan(cam.fov / 2); tanX = tanY * view.aspect; perPx = tanY / (view.cssH * 0.5); streak = view.streak;
+      mGlare = -2.5 * Math.log10(39 / Math.max(view.energy, 1e-30));
+    }
     stack[sp++] = 0;
     while (sp) {
       const i = stack[--sp], s = size[i];
@@ -175,7 +199,11 @@ export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
         lastUse[i] = frame;
         let n = count[i];
         if (qm[i * 9 + 8] > need) { let r = 1; while (r < 8 && qm[i * 9 + r] <= need) r++; n = Math.min(n, Math.ceil((r / 8) * (n - 1)) + 1); }
-        if (nDraw < MAX_DRAW) { drawId[nDraw] = i; drawCount[nDraw] = n; drawDist[nDraw] = d; nDraw++; drawnStars += n; }
+        if (nDraw < MAX_DRAW) {
+          const vis = !cullOn || d <= 0 || inView(i, d, qm[i * 9] + magLimit - need);
+          drawId[nDraw] = i; drawCount[nDraw] = n; drawDist[nDraw] = d; drawVis[nDraw] = vis ? 1 : 0; nDraw++; drawnStars += n;
+          if (vis) { seenStars += n; seenTiles++; }
+        }
       } else if (state[i] === 0) { pending++; if (nWant < FETCHES) wantId[nWant++] = i; else for (let w = 0; w < FETCHES; w++) if (level[wantId[w]] > level[i]) { wantId[w] = i; break; } }
       else pending++;
     }
@@ -224,7 +252,8 @@ export async function initPoints(gpu, globalsBuf, dir, quality, opt) {
     queue.writeBuffer(layerBuf, 0, layerData);
     if (gain <= 0.001) return;
     pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.setBindGroup(1, layerBind);
-    for (let k = 0; k < nDraw; k++) { pass.setVertexBuffer(0, bufs[drawId[k]]); pass.draw(4, drawCount[k]); }
+    for (let k = 0; k < nDraw; k++) if (drawVis[k]) { pass.setVertexBuffer(0, bufs[drawId[k]]); pass.draw(4, drawCount[k]); }
   }
-  return { update, draw, near, half: HALF, step: STEP, stats: () => ({ tiles: nDraw, drawn: drawnStars, loaded: loadedStars, pending, loading }) };
+  // tiles, drawn: chosen by brightness; seen, seenTiles: those of them on screen, which is what is drawn
+  return { update, draw, near, half: HALF, step: STEP, stats: () => ({ tiles: nDraw, drawn: drawnStars, seen: seenStars, seenTiles, loaded: loadedStars, pending, loading }) };
 }

@@ -118,19 +118,25 @@ export function initPost(gpu, quality) {
     // render pass descriptors are built once and reused every frame
     attach = {
       scene: { colorAttachments: [{ view: sceneView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] },
+      more: { colorAttachments: [{ view: sceneView, loadOp: 'load', storeOp: 'store' }] },   // the scene pass continued (only when it is split up to time its layers)
       down: mips.map((m) => ({ colorAttachments: [{ view: m.view, loadOp: 'clear', storeOp: 'store' }] })),
       up: mips.map((m) => ({ colorAttachments: [{ view: m.view, loadOp: 'load', storeOp: 'store' }] })),
       fin: { colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store' }] },
     };
   }
   const tri = (enc, desc, pipe, bind) => { const p = enc.beginRenderPass(desc); p.setPipeline(pipe); p.setBindGroup(0, bind); p.draw(3); p.end(); };
-  function run(enc, target, time, strength, timestampWrites) {
-    for (let i = 0; i < MIPS; i++) tri(enc, attach.down[i], down, downBind[i]);
-    for (let i = MIPS - 1, k = 0; i > 0; i--, k++) tri(enc, attach.up[i - 1], up, upBind[k]);
-    prmData[0] = strength; prmData[1] = time; queue.writeBuffer(prm, 0, prmData);
+  // timestampWrites: for the final pass; bloomOpen and bloomClose: for the first and last passes of the bloom chain.
+  // bloom false leaves the chain out (the final pass then adds nothing from it): for measuring what it costs.
+  function run(enc, target, time, strength, timestampWrites, bloomOpen, bloomClose, bloom = true) {
+    attach.down[0].timestampWrites = bloomOpen; attach.up[0].timestampWrites = bloomClose;
+    if (bloom) {
+      for (let i = 0; i < MIPS; i++) tri(enc, attach.down[i], down, downBind[i]);
+      for (let i = MIPS - 1, k = 0; i > 0; i--, k++) tri(enc, attach.up[i - 1], up, upBind[k]);
+    }
+    prmData[0] = bloom ? strength : 0; prmData[1] = time; queue.writeBuffer(prm, 0, prmData);
     attach.fin.colorAttachments[0].view = target;
     attach.fin.timestampWrites = timestampWrites;
     tri(enc, attach.fin, upscale ? finUp : fin, upscale ? finUpBind : finBind);
   }
-  return { resize, run, sceneAttach: () => attach.scene };
+  return { resize, run, sceneAttach: () => attach.scene, sceneMore: () => attach.more };
 }
