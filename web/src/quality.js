@@ -17,7 +17,7 @@ if (q !== null && q !== '') { lv = Math.max(0, Math.min(2, +q || 0)); origin = '
 export const LEVEL = lv, MOBILE = mob, ORIGIN = origin;
 export const NAMES = ['High', 'Medium', 'Low'];
 export const quality = [
-  { starBudget: 2_600_000, bloomMips: 6, magBias: 0, maxPixels: 3840 * 2160, startScale: 1, volScale: 0.42, volSteps: 34, fillGrid: 32 },
-  { starBudget: 1_200_000, bloomMips: 5, magBias: -0.6, maxPixels: 2560 * 1440, startScale: 0.85, volScale: 0.4, volSteps: 26, fillGrid: 24 },
-  { starBudget: 500_000, bloomMips: 4, magBias: -1.3, maxPixels: 1280 * 720, startScale: 0.7, volScale: 0.34, volSteps: 16, fillGrid: 16 },
+  { starBudget: 2_600_000, bloomMips: 6, magBias: 0, maxPixels: 3840 * 2160, startScale: 1, volScale: 0.42, volSteps: 34, fillGrid: 32, farStars: 1 },
+  { starBudget: 1_200_000, bloomMips: 5, magBias: -0.6, maxPixels: 2560 * 1440, startScale: 0.85, volScale: 0.4, volSteps: 26, fillGrid: 24, farStars: 0.5 },
+  { starBudget: 500_000, bloomMips: 4, magBias: -1.3, maxPixels: 1280 * 720, startScale: 0.7, volScale: 0.34, volSteps: 16, fillGrid: 16, farStars: 0 },
 ][lv];
