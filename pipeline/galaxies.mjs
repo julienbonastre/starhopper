@@ -10,6 +10,7 @@ import { gzipSync } from 'node:zlib';
 import { fetchSource, readCsv, readTsv, writeOut, eq2xyz, sexa, DEG } from './lib.mjs';
 import { SOURCES } from './sources.mjs';
 import { bakeTree } from './octree.mjs';
+import { collapseFingers } from './fingers.mjs';
 
 export const GHALF = 2 ** 29;                 // parsecs (about 537 Mpc)
 export const GSTEP = (2 * GHALF) / 2 ** 31;   // 0.5 pc per grid unit
@@ -58,6 +59,9 @@ export async function bakeGalaxies(opts) {
     const g = { pgc: +f[0] || 0, ra: +f[1], dec: +f[2], d, B: f[4].trim() ? +f[4] : NaN, K: f[5].trim() ? +f[5] : NaN };
     gl.push(g); if (g.pgc) glByPgc.set(g.pgc, g);
   });
+  // redshift distances stretch every cluster along our line of sight: pull the fingers in (see fingers.mjs)
+  const fingers = collapseFingers(gl);
+  console.log(`  galaxies: ${fingers.clusters} clusters and groups drawn in along the line of sight (${fingers.moved} of ${gl.length} galaxies moved, by ${fingers.meanShiftMpc} Mpc on average, ${fingers.maxShiftMpc} at most)`);
 
   // ---- detailed galaxies from OpenNGC
   const det = [], names = [], used = new Set();
@@ -189,5 +193,5 @@ export async function bakeGalaxies(opts) {
   const webGz = gzipSync(web, { level: 9 });
   writeOut('web.bin.gz', webGz);
   writeOut('web.json', JSON.stringify({ n: W, half: WEB_HALF, bytes: webGz.length }));
-  return { detailed: det.length, points: n, tiles: tree.tiles, bytes: tree.bytes, web: webGz.length };
+  return { detailed: det.length, points: n, tiles: tree.tiles, bytes: tree.bytes, web: webGz.length, fingers };
 }

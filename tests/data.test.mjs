@@ -93,3 +93,10 @@ test('the sky from Earth matches the real constellations', () => {
   for (let k = 0; k < o.pts.length; k += 3) { const n = Math.hypot(o.pts[k], o.pts[k + 1], o.pts[k + 2]); m = m.map((v, a) => v + o.pts[k + a] / n); }
   check(m.map((v) => v * 100), 83, 3, Math.hypot(...m) * 100, 8, 1e-9, 'centre of Orion');
 });
+
+test('clusters are drawn in along the line of sight, and most galaxies are left where the catalogue has them', () => {
+  const f = json('manifest.json').stats.galaxies.fingers;
+  assert.ok(f.clusters > 1000 && f.clusters < 10000, `${f.clusters} clusters`);
+  assert.ok(f.moved > 20000 && f.moved < 120000, `${f.moved} galaxies moved (of about 337,000)`);
+  assert.ok(f.maxShiftMpc < 45, `largest move ${f.maxShiftMpc} Mpc`);
+});
