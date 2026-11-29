@@ -4,6 +4,7 @@
 // The same light model, normalised to the catalogued luminosity, is used at every tier so they cross-fade cleanly.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
+import { T1, CELLS, REACH, INNER0, INNER1, FADE, PEAK, CEIL, LUM0, LUM1, SIGMA, PIECES, GLOW0, GLOW1, GLOWAT, shellBox, layers, keepPerRho, candidates } from './farstars.js';
 import { drawLattice } from './cull.js';
 
 // Value noise, read from a small repeating 3D texture of random values (one filtered fetch instead of eight hashes).
@@ -333,6 +334,148 @@ fn bvColour(bv: f32) -> vec3f {
 // (from the solar-neighbourhood luminosity function: about 8e-3, 2.5e-3, 1.4e-4 and 4e-6 stars per cubic parsec)
 const CLASSES = [{ mag: 5, size: 2.2, per: 1, dens: 8e-3 }, { mag: 2, size: 8, per: 2, dens: 2.5e-3 }, { mag: -1, size: 32, per: 4, dens: 1.4e-4 }, { mag: -4, size: 130, per: 6, dens: 4e-6 }];
 
+// Far stars: see farstars.js. A compute pass goes through the candidate stars of each shell's box of cells, in the
+// host galaxy's frame, and writes those that are stars in view to a buffer; the scene pass then draws that buffer
+// as sprites. (Deciding in the sprites' own vertex shader would run it three times for every candidate, and all but
+// one in fifteen come to nothing: half a million vertices for a few thousand stars.) A candidate is kept with a chance
+// that follows the galaxy's light at its own place (clouds, arms and knots included). Dust: the volume pass leaves,
+// in its target's alpha, how far along each pixel's ray the host's dust reaches optical depth 1; a star's own depth
+// follows from that and the model's smooth dust layer between the camera and the star. So the dark clouds painted in
+// the glow hide the stars behind them and leave those in front. Brightness depends on distance alone (not on the
+// exposure, as with the catalogue's stars seen from outside the disc), and goes to nothing smoothly at both ends of
+// a shell: nothing pops.
+// The stars read the glow and its dust from a small blurred copy of the volume target made in the frame before
+// (FAR_MAP), at the place each star had on screen then. Reading this frame's own would make everything that follows
+// wait for the volume pass to finish, which costs more GPU time than all the stars do.
+const FAR_MAX = 32768;      // stars the buffer holds (32 bytes each): several times what a frame has
+const FAR_PLACE = /*wgsl*/`
+${GLOBALS}
+${NOISE_TEX}
+${MODEL}
+struct Vol { c: vec3f, R: f32, ax: vec3f, lum: f32, ay: vec3f, flat: f32, n: vec3f, weight: f32, id: vec4u }
+struct Vols { v: array<Vol, 4>, steps: f32, count: f32, kappa: f32, pix: f32 }
+@group(0) @binding(1) var<uniform> V: Vols;
+// org, dim: the box of cells (first cell, cells along each axis); per: candidates in a cell; camF: the camera, in
+// cells from the box's corner; geo: cell size across the plane, the slab's half-thickness, the warp, 2 / layers
+struct Far { org: vec3i, per: i32, dim: vec3i, level: i32, camF: vec3f, t1: f32, geo: vec4f, cq: vec3f, gain: f32, keep: f32, host: u32, p0: u32, p1: u32 }
+@group(1) @binding(0) var<uniform> S: Far;
+@group(2) @binding(0) var volT: texture_2d<f32>;
+@group(2) @binding(1) var volS: sampler;
+// the view of the frame before (its camera, and how far the camera has moved since, in parsecs)
+struct Before { right: vec3f, focal: f32, up: vec3f, aspect: f32, fwd: vec3f, pad: f32, moved: vec3f, pad1: f32 }
+@group(2) @binding(5) var<uniform> B: Before;
+struct Star { a: vec4f, b: vec4f }       // place on screen (clip x, y), peak, unused; colour
+struct Count { n: atomic<u32> }
+@group(2) @binding(2) var<storage, read_write> stars: array<Star>;
+@group(2) @binding(3) var<storage, read_write> count: Count;
+@group(2) @binding(4) var<storage, read_write> indirect: array<u32, 4>;
+fn pcg3(v: vec3u) -> vec3u {
+  var x = v * 1664525u + 1013904223u;
+  x.x += x.y * x.z; x.y += x.z * x.x; x.z += x.x * x.y; x ^= x >> vec3u(16u);
+  x.x += x.y * x.z; x.y += x.z * x.x; x.z += x.x * x.y; return x;
+}
+// the smooth dust layer's column from a to b along a ray (see dustColumn in farstars.js)
+fn dustI(z: f32, hd: f32) -> f32 { return sign(z) * hd * (1.0 - exp(-abs(z) / hd)); }
+fn dustCol(ro: vec3f, rd: vec3f, a: f32, b: f32, hd: f32, hr: f32) -> f32 {
+  var sum = 0.0;
+  for (var i = 0.0; i < ${PIECES}.0; i += 1.0) {
+    let s0 = a + (b - a) * i / ${PIECES}.0; let s1 = a + (b - a) * (i + 1.0) / ${PIECES}.0; let m = (s0 + s1) * 0.5;
+    let z0 = ro.z + rd.z * s0; let z1 = ro.z + rd.z * s1;
+    var seg = exp(-abs(z0) / hd) * (s1 - s0);
+    if (abs(rd.z) > 1e-4) { seg = (dustI(z1, hd) - dustI(z0, hd)) / rd.z; }
+    sum += exp(-length(ro.xy + rd.xy * m) / hr) * seg;
+  }
+  return sum;
+}
+@compute @workgroup_size(64) fn place(@builtin(global_invocation_id) gid: vec3u) {
+  let ii = gid.x; let per = u32(S.per); let nx = u32(S.dim.x); let ny = u32(S.dim.y); let ci = ii / per;
+  if (ci >= nx * ny * u32(S.dim.z)) { return; }
+  let g = vec3i(i32(ci % nx), i32((ci / nx) % ny), i32(ci / (nx * ny)));
+  let wc = bitcast<vec3u>(S.org + g); let lv = u32(S.level);
+  let h = pcg3(vec3u(wc.x + lv * 7919u, wc.y + lv * 104729u, wc.z * 64u + ii % per));
+  let u1 = vec3f(h) / 4294967296.0;
+  // height: the layers are thin near the mid-plane and thick far from it (see warp in farstars.js)
+  let wz = (f32(S.org.z + g.z) + u1.z) * S.geo.w - 1.0; let wz4 = wz * wz * wz * wz;
+  let relq = vec3f((vec2f(g.xy) + u1.xy - S.camF.xy) * S.geo.x, S.geo.y * wz * (S.geo.z + (1.0 - S.geo.z) * wz4) - S.cq.z);   // from the camera, in the galaxy's frame and radii
+  let t = length(relq); let x = t / S.t1;
+  if (x >= ${REACH} || x <= ${INNER0}) { return; }
+  let v = V.v[S.host];
+  let rel = (v.ax * relq.x + v.ay * relq.y + v.n * relq.z) * v.R;
+  let p = project(rel);
+  if (p.z > 1.0 || abs(p.x) > 1.01 || abs(p.y) > 1.02) { return; }
+  let u2 = vec3f(pcg3(h)) / 4294967296.0;
+  let lm = u2.y * u2.y; let pk0 = ${PEAK} * (${LUM0} + ${LUM1}.0 * lm * lm) / (x * x);
+  var pk = pk0 * inverseSqrt(1.0 + pk0 * pk0 / ${CEIL * CEIL}) * (1.0 - smoothstep(${FADE * REACH}, ${REACH}, x)) * smoothstep(${INNER0}, ${INNER1}, x) * S.gain * G.proc;
+  if (pk < 0.0012) { return; }
+  let P = galParams(v.id.x, v.flat, v.id.y);
+  let ro = S.cq; let rd = relq / t;
+  // where the star was on screen a frame ago (where it is now, if it was behind the camera then)
+  let was = rel + B.moved; let wv = vec3f(dot(was, B.right), dot(was, B.up), dot(was, B.fwd));
+  var uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+  if (wv.z > 0.0) { uv = vec2f(wv.x * B.focal / B.aspect / wv.z * 0.5 + 0.5, 0.5 - wv.y * B.focal / wv.z * 0.5); }
+  let vt = textureSampleLevel(volT, volS, uv, 0.0);
+  let wall = vt.a;
+  // a stand-in is a share of the glow behind it: brighter in the bright star clouds (where a faint point would be
+  // lost), fainter over dark sky (where the measured stars are the picture)
+  pk *= ${GLOW0} + ${GLOW1} * smoothstep(0.0, ${GLOWAT}, dot(vt.rgb, vec3f(0.3333)));
+  // dust: the volume pass says how far along this pixel's ray its dust reaches optical depth 1 (the dark clouds
+  // painted in the glow are near walls); the star's own depth is that, scaled by the model's smooth dust layer
+  // summed to the star against the same sum to the wall
+  if (wall > 1e-5 && P.fb < 0.999) {
+    let b = dot(ro, rd); var tE = -b + sqrt(max(b * b - dot(ro, ro) + 2.89, 0.0));
+    let zs = max(max(select(P.hz * 7.0, P.hz * 3.2, P.irr > 0.5), P.hzt * 2.8), P.rb * 2.2 * P.qz * step(0.01, P.fb) + 0.02);
+    if (abs(rd.z) > 1e-5) { tE = min(tE, max((-zs - ro.z) / rd.z, (zs - ro.z) / rd.z)); }
+    let hd = P.hz * 0.32; let hr = P.h * 1.5;
+    let tau = min(1.0, tE * wall) * dustCol(ro, rd, 0.0, min(t, tE), hd, hr) / max(dustCol(ro, rd, 0.0, min(1.0 / wall, tE), hd, hr), 1e-12);
+    pk *= exp(-tau);
+  }
+  if (pk < 0.0012) { return; }
+  // the galaxy's light where the star is (a property of the place, the same from wherever it is seen)
+  let sd = f32(v.id.y & 1023u); let q = ro + relq;
+  let e = galEmit(q, q, P, sd, 1.0, 10.0, 0.0, 0.0);
+  let l = dot(e.rgb, vec3f(0.3333));
+  if (u2.x >= S.keep * (S.geo.z + 5.0 * (1.0 - S.geo.z) * wz4) * l * v.lum / v.R / 0.02296) { return; }
+  // colour: the light it stands for (old and warm, young and blue in the arms), each star a little its own
+  var col = mix(e.rgb / max(l, 1e-9), mix(vec3f(1.0, 0.76, 0.5), vec3f(0.7, 0.83, 1.0), u2.z * u2.z), 0.4);
+  col = mix(vec3f(1.0), col / dot(col, vec3f(0.2126, 0.7152, 0.0722)), 0.85);
+  let k = atomicAdd(&count.n, 1u);
+  if (k < ${FAR_MAX}u) { stars[k] = Star(vec4f(p.xy, pk, 0.0), vec4f(col, 0.0)); }
+}
+// after the last shell: how many stars there are, for the draw; and the count back to nothing for the next frame
+@compute @workgroup_size(1) fn finish() {
+  indirect[0] = 3u; indirect[1] = min(atomicLoad(&count.n), ${FAR_MAX}u); indirect[2] = 0u; indirect[3] = 0u;
+  atomicStore(&count.n, 0u);
+}`;
+const FAR_DRAW = /*wgsl*/`
+${GLOBALS}
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) col: vec3f, @location(2) prm: vec2f }
+@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) a: vec4f, @location(1) b: vec4f) -> VO {
+  var o: VO;
+  // (one triangle round the sprite)
+  let corner = vec2f(f32(vi) - 1.0, select(-1.0, 2.0, vi == 1u)) * vec2f(1.7320508, 1.0);
+  let sigma = max(${SIGMA} * G.pxScale, 0.75);
+  let half = sigma * clamp(sqrt(2.0 * log(max(a.z / 0.0006, 1.2))), 0.9, 3.2) + 1.0;
+  o.pos = vec4f(a.xy + corner * half * 2.0 / G.viewport, 0.5, 1.0);
+  o.uv = corner * half; o.col = b.rgb; o.prm = vec2f(a.z, sigma);
+  return o;
+}
+@fragment fn fs(i: VO) -> @location(0) vec4f {
+  return vec4f(i.col * i.prm.x * exp(-0.5 * dot(i.uv, i.uv) / (i.prm.y * i.prm.y)), 1.0);
+}`;
+// The far stars' map: the volume target at half its size under the blit's own tent (so the march's sampling pattern
+// does not reach the stars), alpha and all. Two of them, written turn about: a frame's stars read the one written
+// in the frame before.
+const FAR_MAP = /*wgsl*/`
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var smp: sampler;
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO { var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o; }
+@fragment fn fs(i: VO) -> @location(0) vec4f {
+  let t = 1.25 / vec2f(textureDimensions(src));
+  return (textureSampleLevel(src, smp, i.uv, 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0)
+      + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0)) * 0.2;
+}`;
+
 const LAYER = /*wgsl*/`
 struct Layer { camQ: vec3i, pad0: i32, camF: vec3f, step: f32, far: vec3f, magOff: f32, sigma0: f32, gain: f32, vol: vec4i }
 @group(1) @binding(0) var<uniform> L: Layer;
@@ -474,7 +617,7 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
   if (dot(d, V.occ.xyz) > V.occ.w) { return vec4f(0.0); }
   let omega = OMEGA;
   let jit = ign(i.pos.xy);
-  var sum = vec3f(0.0); var stars = vec3f(0.0);
+  var sum = vec3f(0.0); var wall = 0.0;
   let nv = u32(V.count);
   for (var g = 0u; g < nv; g++) {
     let v = V.v[g];
@@ -504,7 +647,7 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     // path through the slab would put them on planes parallel to the disc, which seen edge-on are ruled streaks.)
     let within = t0 <= 0.0;
     let N = V.steps;
-    var acc = vec3f(0.0); var tr = 1.0; var prev = t0;
+    var acc = vec3f(0.0); var tr = 1.0; var prev = t0; var tau = 0.0; var te = 0.0;
     let sd = f32(v.id.y & 1023u);
     for (var s = 0.0; s < N; s += 1.0) {
       var t: f32; var ts: f32; var dt: f32;
@@ -524,77 +667,30 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
       let a = exp(-e.a * V.kappa * dt);
       acc += tr * e.rgb * dt * (1.0 + a) * 0.5;
       tr *= a;
+      // (for the far stars: where along the ray the dust's optical depth reaches 1)
+      let dtau = e.a * V.kappa * dt;
+      if (te <= 0.0 && tau + dtau >= 1.0) { te = ts - dt * 0.5 + dt * (1.0 - tau) / dtau; }
+      tau += dtau;
       if (tr < 0.01) { break; }
     }
     sum += acc * v.lum * omega * v.weight;
-    // From inside a galaxy's disc its glow is the light of stars that a camera would begin to resolve. Only from
-    // inside: the grain is fixed on the sky, and seen from outside, where the galaxy slides past, dots that do
-    // not move with it read as dust hanging in the air in front of it.
-    let inDisc = (1.0 - smoothstep(0.85, 1.15, length(ro.xy))) * (1.0 - smoothstep(0.03, 0.10, abs(ro.z)));
-    stars += acc * v.lum * omega * v.weight * inDisc;
+    if (v.id.z == 1u) { wall = select(tau / max(t1, 1e-6), 1.0 / max(te, 1e-6), te > 0.0); }
   }
-  // alpha: how much of this pixel is such starlight (the blit turns that share into grain)
-  return vec4f(sum * G.exposure * G.diffuse * G.proc, dot(stars, vec3f(0.3333)) * G.exposure * G.diffuse * G.proc);
+  // alpha, for the far stars: one over the distance (in the host galaxy's radii) at which its dust reaches optical
+  // depth 1 along this ray; where it never does, the depth it does reach over the length of the ray. 0: no dust.
+  return vec4f(sum * G.exposure * G.diffuse * G.proc, wall);
 }`;
 const BLIT = /*wgsl*/`
-${GLOBALS}
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO { var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o; }
-fn hash3(p: vec3f) -> vec3f {
-  var q = fract(p * vec3f(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33);
-  return fract((q.xxy + q.yxx) * q.zyx);
-}
-// Star grain. A galaxy's glow seen from inside is millions of stars too faint to draw one by one; a camera shows
-// them as grain, not as smooth haze. Part of the glow is gathered into faint dots fixed on the sky (cells on a cube
-// around the camera, a few pixels each, one dot per cell with its own place and brightness), keeping the total.
-// Procedural: the dots are not stars from any catalogue.
-// One lattice of dots. px: cell size in pixels; occ: the share of cells holding a dot (thinned or crowded by crowd,
-// around 1); tail: how steeply brightness falls off among them (high: a few bright, most faint). Mean 1 over the sky.
-fn dots(uv: vec2f, face: f32, pix: f32, px: f32, occ: f32, tail: f32, crowd: f32) -> f32 {
-  let cell = exp2(ceil(log2(pix * px) * 2.0) * 0.5);           // px to 1.4 px pixels, in steps so the pattern holds still
-  let g = uv / cell; let id = floor(g); let h = hash3(vec3f(id, face * 17.0 + 3.0));
-  let o = min(occ * crowd, 0.95);
-  if (h.z > o) { return 0.0; }
-  let r = length(fract(g) - (0.2 + 0.6 * h.xy)) * cell / pix;   // pixels from this cell's dot
-  let n = cell / pix; let u = h.z / o;
-  return pow(u, tail) * (tail + 1.0) * exp(-r * r / 0.98) * n * n / (3.08 * occ);   // sigma 0.7 px
-}
-// star counts are never even: a slow unevenness (patches some tens of pixels across) crowds the dots here and thins them there
-fn crowding(uv: vec2f, face: f32, pix: f32) -> f32 {
-  let g = uv / (pix * 46.0); let id = floor(g); var f = fract(g); f = f * f * (3.0 - 2.0 * f);
-  let a = hash3(vec3f(id, face + 31.0)).x; let b = hash3(vec3f(id + vec2f(1.0, 0.0), face + 31.0)).x;
-  let c = hash3(vec3f(id + vec2f(0.0, 1.0), face + 31.0)).x; let e = hash3(vec3f(id + vec2f(1.0, 1.0), face + 31.0)).x;
-  return 0.35 + 1.3 * mix(mix(a, b, f.x), mix(c, e, f.x), f.y);
-}
-fn grain(d: vec3f) -> f32 {
-  let a = abs(d); var uv: vec2f; var face: f32;
-  if (a.x >= a.y && a.x >= a.z) { uv = d.yz / a.x; face = select(0.0, 1.0, d.x < 0.0); }
-  else if (a.y >= a.z) { uv = d.xz / a.y; face = select(2.0, 3.0, d.y < 0.0); }
-  else { uv = d.xy / a.z; face = select(4.0, 5.0, d.z < 0.0); }
-  let pix = 2.0 / (G.focal * G.viewport.y);                    // one pixel, in radians
-  let cr = crowding(uv, face, pix);
-  let uv2 = vec2f(uv.x * 0.857 - uv.y * 0.515, uv.x * 0.515 + uv.y * 0.857);
-  let uv3 = vec2f(uv.x * 0.438 + uv.y * 0.899, -uv.x * 0.899 + uv.y * 0.438);
-  // three lattices turned against one another, so no grid shows: many faint dots, fewer brighter ones, and a
-  // scattering brighter still, all kept below the faintest catalogued stars
-  return 0.6 * dots(uv, face, pix, 2.1, 0.55, 1.5, cr) + 0.3 * dots(uv2, face + 7.0, pix, 3.6, 0.34, 2.2, cr) + 0.1 * dots(uv3, face + 13.0, pix, 6.0, 0.3, 3.5, cr);
-}
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   // a wide tent over the reduced-resolution haze: the march's sampling pattern does not survive it
   let t = 1.25 / vec2f(textureDimensions(src));
   var c = textureSampleLevel(src, smp, i.uv, 0.0) * 0.2;
   c += (textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0)
       + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0)) * 0.2;
-  // only where there is glow enough to be a crowd of stars: away from the band the sky keeps its few real ones
-  let lum = dot(c.rgb, vec3f(0.3333));
-  let share = clamp(c.a / max(lum, 1e-6), 0.0, 1.0) * 0.38 * smoothstep(0.0015, 0.009, lum);
-  if (share > 0.01) {
-    let ndc = (i.pos.xy / G.viewport * 2.0 - 1.0) * vec2f(1.0, -1.0);
-    let d = normalize(G.right * ndc.x * G.aspect / G.focal + G.up * ndc.y / G.focal + G.fwd);
-    return vec4f(c.rgb * (1.0 - share + share * grain(d)), 1.0);
-  }
   return vec4f(c.rgb, 1.0);
 }`;
 
@@ -646,6 +742,35 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
   });
   const FN = quality.fillGrid;
   let fillOn = false, fillDrawn = 0, fillAll = 0, tanX = 1, tanY = 1;
+  // far stars: a compute pass that places them and a draw of what it placed (see FAR_PLACE); one small uniform
+  // block a shell. The lowest detail level has none, and builds none of this.
+  const FAR = quality.farStars > 0, CS = GPUShaderStage.COMPUTE;
+  const fc0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: CS, buffer: {} }, { binding: 1, visibility: CS, buffer: {} }, { binding: 2, visibility: CS, texture: { viewDimension: '3d' } }, { binding: 3, visibility: CS, sampler: {} }] });
+  const fc1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: CS, buffer: {} }] });
+  const fc2 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: CS, texture: {} }, { binding: 1, visibility: CS, sampler: {} }, { binding: 2, visibility: CS, buffer: { type: 'storage' } }, { binding: 3, visibility: CS, buffer: { type: 'storage' } }, { binding: 4, visibility: CS, buffer: { type: 'storage' } }, { binding: 5, visibility: CS, buffer: {} }] });
+  const farM = FAR && device.createShaderModule({ code: FAR_PLACE }), farLayout = device.createPipelineLayout({ bindGroupLayouts: [fc0, fc1, fc2] });
+  const farPlace = FAR && device.createComputePipeline({ layout: farLayout, compute: { module: farM, entryPoint: 'place' } }), farFinish = FAR && device.createComputePipeline({ layout: farLayout, compute: { module: farM, entryPoint: 'finish' } });
+  const farDM = FAR && device.createShaderModule({ code: FAR_DRAW });
+  const farPipe = FAR && device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [gl] }),
+    vertex: { module: farDM, entryPoint: 'vs', buffers: [{ arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x4' }] }] },
+    fragment: { module: farDM, entryPoint: 'fs', targets: [{ format: HDR, blend: add }] },
+  });
+  const farBuf = device.createBuffer({ size: FAR ? FAR_MAX * 32 : 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+  const farCount = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE }), farInd = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT });
+  const farMapM = FAR && device.createShaderModule({ code: FAR_MAP });
+  const farMapPipe = FAR && device.createRenderPipeline({ layout: 'auto', vertex: { module: farMapM, entryPoint: 'vs' }, fragment: { module: farMapM, entryPoint: 'fs', targets: [{ format: HDR }] } });
+  const farBefore = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), farBf = new Float32Array(16), farWas = new Float64Array(3);
+  const farMaps = [null, null], farMapAttach = [null, null], farRead = [null, null];
+  let farMapBind = null, farTurn = 0;
+  const farB0 = device.createBindGroup({ layout: fc0, entries: [{ binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: { buffer: volBuf } }, ...noiseB] });
+  const fars = T1.map((t1, k) => {
+    const data = new ArrayBuffer(96), buf = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    return { k, t1, n: 0, data, f: new Float32Array(data), i: new Int32Array(data), buf, bind: device.createBindGroup({ layout: fc1, entries: [{ binding: 0, resource: { buffer: buf } }] }) };
+  });
+  const farCq = new Float64Array(3), farFg = new Float64Array(3), farRg = new Float64Array(3), farUg = new Float64Array(3), farI = new Int32Array(6), farF = new Float32Array(2);
+  const far = { on: true };      // (a switch for the tools: far.on = false leaves the far stars out)
+  let farOn = false, farCand = 0, farReady = false;
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   let volTex, volAttach, blitBind, volH = 1;
   // w, h: the size of the volume target itself. It no longer follows the render scale: the frame loop sizes it from
@@ -656,14 +781,24 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     volTex = device.createTexture({ size: [Math.max(1, w), Math.max(1, h)], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     const view = volTex.createView();
     volAttach = { colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] };
-    blitBind = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: view }, { binding: 2, resource: smp }] });
+    blitBind = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 1, resource: view }, { binding: 2, resource: smp }] });
+    // the far stars' two maps of this target (see FAR_MAP)
+    if (FAR) farMapBind = device.createBindGroup({ layout: farMapPipe.getBindGroupLayout(0), entries: [{ binding: 1, resource: view }, { binding: 2, resource: smp }] });
+    for (let k = 0; FAR && k < 2; k++) {
+      farMaps[k]?.destroy();
+      farMaps[k] = device.createTexture({ size: [Math.max(1, volTex.width >> 1), Math.max(1, volTex.height >> 1)], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      const mv = farMaps[k].createView();
+      farMapAttach[k] = { colorAttachments: [{ view: mv, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] };
+      farRead[k] = device.createBindGroup({ layout: fc2, entries: [{ binding: 0, resource: mv }, { binding: 1, resource: smp }, { binding: 2, resource: { buffer: farBuf } }, { binding: 3, resource: { buffer: farCount } }, { binding: 4, resource: { buffer: farInd } }, { binding: 5, resource: { buffer: farBefore } }] });
+    }
   }
 
   // the (up to) four galaxies that loom largest: these are ray-marched
-  const volId = new Int32Array(4).fill(-1), volSize = new Float64Array(4);
+  const volId = new Int32Array(4).fill(-1), volSize = new Float64Array(4), volAx = new Float64Array(36);   // volAx: each one's disc axes, in full precision
   const near = { id: -1, dist: Infinity, edge: Infinity, spacing: Infinity };       // nearest galaxy: for flight speed and the HUD
   let nVol = 0;
   const pos = (i, a) => u[i * 10 + a] * STEP - HALF;
+  const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   let fillGain = 1;
   function update(W, H, pxScale, pointGain, starGain) {
     fillGain = starGain;
@@ -695,7 +830,8 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
       vf[b + 4] = ax; vf[b + 5] = ay; vf[b + 6] = az; vf[b + 7] = Math.pow(10, -0.4 * absmag) * 100 / (R * R);
       vf[b + 8] = bx; vf[b + 9] = by; vf[b + 10] = bz; vf[b + 11] = f[o + 8];
       vf[b + 12] = nx; vf[b + 13] = ny; vf[b + 14] = nz; vf[b + 15] = Math.max(0, Math.min(1, (volSize[s] - 170) / 130));
-      vu[b + 16] = (u[o + 3] >>> 8) & 255; vu[b + 17] = u[o + 9];
+      vu[b + 16] = (u[o + 3] >>> 8) & 255; vu[b + 17] = u[o + 9]; vu[b + 18] = i === near.id ? 1 : 0;   // (the last: the host, whose dust dims the far stars)
+      const x = nVol * 9; volAx[x] = ax; volAx[x + 1] = ay; volAx[x + 2] = az; volAx[x + 3] = bx; volAx[x + 4] = by; volAx[x + 5] = bz; volAx[x + 6] = nx; volAx[x + 7] = ny; volAx[x + 8] = nz;
       nVol++;
     }
     vf[80] = quality.volSteps; vf[81] = nVol; vf[82] = 46; vf[83] = 2 * Math.tan(cam.fov / 2) / volH;   // angle of one pixel of the volume target
@@ -720,6 +856,46 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
       L.i[16] = host; L.i[17] = near.id === 0 ? 1 : 0;
       queue.writeBuffer(L.buf, 0, L.data);
     }
+    // far stars: hosted by the same galaxy, out to twice its radius (from farther off it is a smooth object again)
+    farOn = false; farCand = 0; farReady = false;
+    let fhost = -1;
+    for (let s = 0, k = 0; s < 4; s++) { if (volId[s] < 0) continue; if (volId[s] === near.id) fhost = k; k++; }
+    const farGain = fhost < 0 || !FAR || !far.on ? 0 : (1 - sm(1.5, 2.0, near.dist / f[near.id * 10 + 4])) * vf[fhost * 20 + 15];
+    if (farGain > 0) {
+      const o = near.id * 10, R = f[o + 4], base = (u[o + 3] >>> 8) & 15, q = f[o + 8];
+      // the camera and the view direction in the galaxy's frame (axes as packed for the volume pass)
+      for (let a = 0, x = fhost * 9; a < 3; a++, x += 3) {
+        farCq[a] = ((px - pos(near.id, 0)) * volAx[x] + (py - pos(near.id, 1)) * volAx[x + 1] + (pz - pos(near.id, 2)) * volAx[x + 2]) / R;
+        farFg[a] = cam.fwd[0] * volAx[x] + cam.fwd[1] * volAx[x + 1] + cam.fwd[2] * volAx[x + 2];
+        farRg[a] = cam.right[0] * volAx[x] + cam.right[1] * volAx[x + 1] + cam.right[2] * volAx[x + 2];
+        farUg[a] = cam.up[0] * volAx[x] + cam.up[1] * volAx[x + 1] + cam.up[2] * volAx[x + 2];
+      }
+      // the slab that holds the stars (as the volume pass's), the warp of its layers, and how many stars this screen
+      // can show: the same number to the CSS pixel whatever its size
+      const fb = [1, 0.55, 0.42, 0.34, 0.26, 0.18, 0.12, 0.08, 0.04, 0][Math.min(base, 9)], hz = base === 9 ? 0.1 : base === 1 ? 0.035 : 0.022, rb = base === 0 ? 0.17 : 0.045 + 0.12 * fb;
+      const zmax = fb >= 0.999 ? 1.7 : Math.max(base === 9 ? hz * 3.2 : hz * 7, hz * (base === 9 ? 1 : 3) * 2.8, rb * 2.2 * q * (fb > 0.01 ? 1 : 0) + 0.02);
+      const th = Math.tan(cam.fov / 2);
+      const wc = Math.min(1, 1.25 * (base === 9 ? 3 : 1) * hz / zmax);
+      const dens = Math.min(1.3, (H / pxScale / 1080) ** 2) * quality.farStars;
+      // the camera of the frame before, and how far it has come since (for reading that frame's map)
+      farBf[12] = px - farWas[0]; farBf[13] = py - farWas[1]; farBf[14] = pz - farWas[2];
+      queue.writeBuffer(farBefore, 0, farBf);
+      const per = candidates(dens);
+      for (const L of fars) {
+        L.n = shellBox(L.k, farCq, farRg, farUg, farFg, th * W / H * 1.03, th * 1.03, zmax, wc, farI, farF) * per;
+        if (!L.n) continue;
+        L.i[0] = farI[0]; L.i[1] = farI[1]; L.i[2] = farI[2]; L.i[3] = per;
+        L.i[4] = farI[3]; L.i[5] = farI[4]; L.i[6] = farI[5]; L.i[7] = L.k;
+        L.f[8] = farF[0]; L.f[9] = farF[1]; L.f[11] = L.t1;
+        L.f[12] = L.t1 / CELLS; L.f[13] = zmax; L.f[14] = wc; L.f[15] = 2 / layers(L.k, zmax, wc);
+        L.f[16] = farCq[0]; L.f[17] = farCq[1]; L.f[18] = farCq[2]; L.f[19] = farGain;
+        L.f[20] = keepPerRho(L.k, zmax, wc, per, dens); L.i[21] = fhost;
+        queue.writeBuffer(L.buf, 0, L.data);
+        farOn = true; farCand += L.n;
+      }
+    }
+    for (let a = 0; a < 3; a++) { farBf[a] = cam.right[a]; farBf[4 + a] = cam.up[a]; farBf[8 + a] = cam.fwd[a]; farWas[a] = cam.p[a]; }
+    farBf[3] = 1 / Math.tan(cam.fov / 2); farBf[7] = W / H;
     // typical distance between neighbouring fill stars here (for the flight model); Infinity outside galaxies
     near.spacing = Infinity;
     if (fillOn) {
@@ -752,10 +928,26 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     if (extra) deep.drawBig(p);
     if (glow) web.draw(p);
     p.end();
+    if (nVol) placeFar(enc);
     return true;
+  }
+  // The far stars of this frame: each shell's candidates, then the count (reading the map of the frame before);
+  // and this frame's map of the volume target just drawn, for the next.
+  function placeFar(enc) {
+    if (farOn) {
+      const c = enc.beginComputePass();
+      c.setPipeline(farPlace); c.setBindGroup(0, farB0); c.setBindGroup(2, farRead[1 - farTurn]);
+      for (const L of fars) if (L.n) { c.setBindGroup(1, L.bind); c.dispatchWorkgroups(Math.ceil(L.n / 64)); }
+      c.setPipeline(farFinish); c.dispatchWorkgroups(1);
+      c.end();
+      farReady = true;
+    }
+    if (FAR && far.on) { const m = enc.beginRenderPass(farMapAttach[farTurn]); m.setPipeline(farMapPipe); m.setBindGroup(0, farMapBind); m.draw(3); m.end(); farTurn = 1 - farTurn; }
   }
   function draw(pass, hadVol, skip) {
     if (hadVol) { pass.setPipeline(blit); pass.setBindGroup(0, blitBind); pass.draw(3); }
+    // (the far stars go with the fill stars: both are procedural stars, and a frame split up for timing counts them together)
+    if (farReady && !skip.fill) { farReady = false; pass.setPipeline(farPipe); pass.setBindGroup(0, gBind); pass.setVertexBuffer(0, farBuf); pass.drawIndirect(farInd, 0); }
     if (fillOn && !skip.fill) {
       pass.setPipeline(fillPipe); pass.setBindGroup(0, vBind); fillDrawn = 0; fillAll = 0;
       for (const L of fills) { fillAll += FN * FN * FN * L.c.per; if (L.off && !skip.nocull) continue; pass.setBindGroup(1, L.bind); if (skip.nocull) { pass.draw(4, FN * FN * FN * L.c.per); fillDrawn += FN * FN * FN * L.c.per; } else fillDrawn += drawLattice(pass, FN, L.c.per, L.c.size, L.f[4], L.f[5], L.f[6], cam.fwd, cam.right, cam.up, tanX, tanY); }
@@ -764,7 +956,8 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     pass.setPipeline(impostor); pass.setBindGroup(0, gBind); pass.setBindGroup(1, lBind); pass.setVertexBuffer(0, inst); pass.draw(4, N);
   }
   // fill: fill-star instances submitted in the last frame, of fillAll in the lattice; imp: galaxy impostors
-  const counts = { fill: 0, fillAll: 0, imp: N };
+  // far: far-star candidates gone through by the compute pass in the last frame (the stars drawn are a tenth of them)
+  const counts = { fill: 0, fillAll: 0, far: 0, imp: N };
   // A planet big in the view hides the sky behind it, and the march need not run there. x, y, z: the unit direction to
   // its centre; ang: the angular radius of its solid disc (0 or less: nothing hidden). The cone is drawn in by three
   // pixels of the volume target, so that where the blit blends neighbouring texels at the limb none of them is a
@@ -773,5 +966,5 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     const a = ang - 3 * vf[83];
     vf[84] = x; vf[85] = y; vf[86] = z; vf[87] = a > 0.02 ? Math.cos(a) : 2;
   }
-  return { noise: { view: noiseView, sampler: noiseSmp }, stats: () => { counts.fill = fillOn ? fillDrawn : 0; counts.fillAll = fillOn ? fillAll : 0; return counts; }, occlude, update, drawVolumes, draw, resize, near, normal: (i, a) => f[i * 10 + 5 + a], names: meta.names, count: N, pos, radius: (i) => f[i * 10 + 4], absmag: (i) => (u[i * 10 + 3] >>> 16) * 0.001 - 40 };
+  return { noise: { view: noiseView, sampler: noiseSmp }, stats: () => { counts.fill = fillOn ? fillDrawn : 0; counts.fillAll = fillOn ? fillAll : 0; counts.far = farCand; return counts; }, far, occlude, update, drawVolumes, draw, resize, near, normal: (i, a) => f[i * 10 + 5 + a], names: meta.names, count: N, pos, radius: (i) => f[i * 10 + 4], absmag: (i) => (u[i * 10 + 3] >>> 16) * 0.001 - 40 };
 }
