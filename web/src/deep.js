@@ -104,7 +104,7 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             let a3 = vec3f(a2.z * 0.6 - a2.x * 0.8, a2.y, a2.z * 0.8 + a2.x * 0.6) * 2.3 + 3.7; let m3 = vnoise(a3);
             // the finest octave only where a pixel can hold it
             let fine = 1.0 - smoothstep(0.12, 0.4, 28.0 * tc * 4.8 / (G.focal * G.viewport.y));
-            let orion = kind == 10.0; let soft = select(1.0, 3.5, orion);
+            let orion = kind == 10.0; let soft = select(1.0, 1.5, orion);
             let m4 = mix(0.5, vnoise(a3.yzx * 2.3 + 7.1), fine * select(1.0, 0.0, orion));   // M42: no finest octave, so no grain
             let f = m1 * 0.5 + m2 * 0.27 + m3 * 0.15 + m4 * 0.08;
             let thr = 0.5 + 0.09 * exp(-rr * rr / 0.05);
@@ -112,14 +112,14 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             let front = exp(-(f - thr) * (f - thr) / (0.0008 * soft * soft));
             let fil = pow(1.0 - abs(2.0 * (m2 * 0.5 + m3 * 0.3 + m4 * 0.2) - 1.0), 6.0);
             let env = exp(-rr * rr / 0.42);
-            let irr = 1.0 / (0.03 + rr * rr);
+            let irr = 1.0 / (select(0.03, 0.07, kind == 10.0) + rr * rr);   // M42: the glow near the middle is capped, so from inside it stays graded
             dust = dense * 14.0 * exp(-rr * rr / 0.5) * smoothstep(0.05, 0.3, tc);
             let hot = mix(vec3f(0.5, 1.0, 0.8), vec3f(1.0, 0.07, 0.16), smoothstep(0.04, 0.36, rr));
             let cool = mix(mix(vec3f(0.3, 0.7, 1.0), HA, smoothstep(0.0, 0.3, rr)), vec3f(1.0, 0.012, 0.03), smoothstep(0.25, 0.85, rr));
             // starlight scattered blue by the dust just behind the front
             let veil = smoothstep(thr, thr + 0.05 * soft, f) * (1.0 - smoothstep(thr + 0.05 * soft, thr + 0.13 * soft, f));
             em = (cool * (1.0 - dense) * (0.04 + fil) * 0.3 + hot * front * 1.2 + DUSTBLUE * veil * 0.1)
-              * env * irr * 4.0 * smoothstep(0.0, 0.2, tc);
+              * env * irr * 4.0 * select(smoothstep(0.0, 0.2, tc), smoothstep(0.1, 0.75, tc), orion);   // M42: from inside, the gas right by the camera is faded
             if (orion) {
               // M42 specifics, in a frame facing the Sun: a bright green-white core round the Trapezium, the Bar as a
               // brighter ridge, and the Fish's Mouth as an irregular soft intrusion of dust reaching toward the core.
@@ -132,7 +132,7 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
               let core = exp(-dd / 0.012) + 0.35 * exp(-dd / 0.06);
               let bd = (-ox * 0.5 - oy * 0.866) - 0.3; let bl = (ox * 0.866 - oy * 0.5) - 0.05;
               let bar = exp(-bd * bd / 0.006) * exp(-bl * bl / 0.12) * (0.6 + 0.8 * nlo);
-              em += (vec3f(0.8, 1.0, 0.9) * core * 1.2 + vec3f(1.0, 0.45, 0.5) * bar * 0.9) * zf * smoothstep(0.0, 0.2, tc);
+              em += (vec3f(0.8, 1.0, 0.9) * core * 5.0 + vec3f(1.0, 0.45, 0.5) * bar * 0.9) * zf * smoothstep(0.0, 0.2, tc);
               let da = atan2(oy, ox) - 2.35 + 0.9 * (nlo - 0.5);
               let mouth = exp(-da * da / (0.06 + 0.3 * ln)) * smoothstep(0.03, 0.16, ln) * (1.0 - smoothstep(0.3, 0.75, ln)) * (0.25 + 1.1 * smoothstep(0.25, 0.7, nlo));
               dust += mouth * 16.0 * exp(-(oz - 0.1) * (oz - 0.1) / 0.1);
@@ -147,12 +147,16 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             let aa = dot(q, ua); let bb = dot(q, ub); let cc = dot(q, ec);
             let ccw = cc + 0.18 * (vnoise(vec3f(aa * 1.1, bb * 1.8, 0.5) + sd + 17.0) - 0.5);
             let sheet = exp(-ccw * ccw / 0.03);
-            let s1 = vnoise(vec3f(aa * 0.8, bb * 11.0, 0.4) + sd);
-            let s2 = vnoise(vec3f(aa * 1.6 + bb * 0.5, bb * 18.0, 0.4) + sd + 9.0);
-            let pmask = 0.75 + 0.25 * smoothstep(0.36, 0.7, vnoise(vec3f(aa * 1.0, bb * 2.0, 0.3) + sd + 4.0));
-            let str1 = pow(1.0 - abs(2.0 * s1 - 1.0), 3.0); let str2 = pow(1.0 - abs(2.0 * s2 - 1.0), 3.0);
-            let hug = exp(-r * r / 0.07) * (1.0 - smoothstep(0.3, 0.85, r));   // each patch is centred on its star and fades fast
-            em = mix(DUSTBLUE, vec3f(0.62, 0.76, 1.0), str1) * (str1 * 0.6 + str2 * 0.4 + 0.06) * pmask * sheet * hug * 10.0;
+            let wp = (vnoise(vec3f(aa * 0.6, bb * 0.6, 0.2) + sd + 30.0) - 0.5) * 0.9;     // low-frequency warp: wisps curve gently
+            let bw = bb + wp + 0.18 * aa * aa;
+            let s1 = vnoise(vec3f(aa * 0.7, bw * 46.0, 0.4) + sd);
+            let s2 = vnoise(vec3f(aa * 1.5 + bw * 0.4, bw * 80.0, 0.4) + sd + 9.0);
+            let lenm = 0.3 + 0.7 * smoothstep(0.25, 0.65, vnoise(vec3f(aa * 2.2, bw * 50.0, 0.3) + sd + 21.0));   // wisps start and stop
+            let pmask = 0.55 + 0.45 * smoothstep(0.36, 0.7, vnoise(vec3f(aa * 1.0, bb * 2.0, 0.3) + sd + 4.0));
+            let str1 = pow(1.0 - abs(2.0 * s1 - 1.0), 1.6); let str2 = pow(1.0 - abs(2.0 * s2 - 1.0), 1.6);
+            let reff = r * (0.75 + 0.6 * vnoise(q * 1.4 + sd * 0.5 + 40.0));                   // soft irregular outline
+            let hug = exp(-reff * reff / 0.12) * (1.0 - smoothstep(0.4, 0.95, reff));
+            em = mix(DUSTBLUE, vec3f(0.62, 0.76, 1.0), str1) * (0.5 + 0.35 * str1 * lenm + 0.25 * str2 * lenm) * pmask * sheet * hug * 7.0;
             dust = pmask * sheet * hug * 0.12;
           } else {
             // dust clouds lit by starlight. A slow warp of the radius gives lobes and bays instead of a round outline
@@ -198,12 +202,12 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
   // The Pleiades' reflection nebulosity is drawn as one patch round each bright star (brightness falls with distance
   // from the star that lights it), at the star's own catalogued position. The broad catalogue entries stay for search
   // and labels but are not drawn.
-  const PLEIADES = { Merope: [1.5, -0.4], Maia: [1.3, -0.4], Alcyone: [1.0, -0.4], Electra: [1.0, -0.4], Taygeta: [0.8, -0.4], Celaeno: [0.7, -0.4], Atlas: [0.7, -0.4], Pleione: [0.7, -0.4], Sterope: [0.6, -0.4] };
+  const PLEIADES = { Merope: [3.6, -0.5], Maia: [3.2, -0.3], Alcyone: [2.8, -0.1], Electra: [2.6, 0.1], Taygeta: [2.2, 0.4], Atlas: [1.8, 0.9], Pleione: [1.8, 0.9], Asterope: [1.6, 1.0], Celaeno: [1.6, 1.0] };
   const patchMag = new Map(), hidden = new Set(lit);
   if (pl) {
     const names = await fetch(base + 'names.json').then((r) => (r.ok ? r.json() : { stars: [] })).catch(() => ({ stars: [] }));
     for (const n of names.stars || []) {
-      const k = PLEIADES[n[0]]; if (!k || Math.hypot(n[2] - pl[3], n[3] - pl[4], n[4] - pl[5]) > 12) continue;
+      const k = PLEIADES[n[0]]; if (!k || Math.hypot(n[2] - pl[3], n[3] - pl[4], n[4] - pl[5]) > 40) continue;
       const o = [n[0] + ' reflection nebula', 0, 6, n[2], n[3], n[4], k[0], null, (n[8] % 997) * 0.731];
       objs.push(o); lit.add(o); patchMag.set(o, k[1]);
     }
