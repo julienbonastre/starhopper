@@ -91,6 +91,7 @@ Sound is on by default: a drone and wind that follow your speed, under music com
 | **Galaxies** | GLADE 2.3 as points out to 870 million light years; 10,900 OpenNGC and Local Volume galaxies with size, tilt and type, with distances from the Updated Nearby Galaxy Catalog and Cosmicflows-3 where they exist |
 | **Planets of other stars** | NASA Exoplanet Archive: 4,520 host stars and their 6,063 planets, with period, distance from the star, size, mass, year announced and method of discovery |
 | **Cosmic microwave background** | NASA's WMAP nine-year temperature map (false colour), from the LAMBDA archive. It is the wall at the edge of the map. |
+| **Quasars** | SDSS DR16Q (Lyke et al. 2020, via VizieR VII/289, public domain): 750,404 quasars with a spectroscopic redshift, each placed at the comoving distance of its redshift (Planck 2018) in its measured direction, out to about 9 billion parsecs. A separate point layer, fetched (4.5 MB) only once you are some hundreds of megaparsecs out. |
 
 Every source, with its licence and credit, is listed in the app under "Data and credits" and in the generated `data/manifest.json`.
 
@@ -99,9 +100,9 @@ Every source, with its licence and credit, is listed in the app under "Data and 
 - The **shapes of galaxies** (spiral, barred, elliptical or irregular from the catalogued type, size and tilt) and of nebulae.
 - The **Milky Way's diffuse light and dust**, and individual "fill" stars where the catalogue is incomplete. From inside a galaxy's disc, part of that light is drawn as star grain: faint dots standing for stars too faint to list. None is a catalogued star.
 - **Galaxies beyond the survey** and behind the plane of the Milky Way: a statistical continuation of the web. They thin out with distance, since looking far is looking back, and stop at the first galaxies, 33 billion light years away. From there to the wall the map is dark.
-- The **glow of the cosmic web**: the survey's galaxies counted into a density grid and drawn as faint light.
+- The **glow of the cosmic web**: the survey's galaxies counted into a 256-cell density grid (2.1 Mpc cells; the count is smoothed less where galaxies are dense, so filaments stay thin, and more where they are sparse) and drawn as faint light only where the density clears a cut-off. It is a rendering of the catalogue's galaxies, nothing is added where there are none.
 - **Exoplanets as spheres**: the size, orbit radius and period are measured. Where each planet is on its orbit today, the tilt of the orbits and the three flat tints are made up: nobody has seen these worlds.
-- The Earth's clouds, Saturn's ring detail, and fine grain on the Moon and rocky planets closer than their maps resolve.
+- The Earth's clouds, the fine ringlets of Saturn's rings (their bands, gaps and opacity follow the real radii; the ringlets are noise), and fine grain on the Moon and rocky planets closer than their maps resolve.
 
 ### Adjustments made to measured data
 
@@ -111,6 +112,7 @@ These move or interpret catalogue entries, on a stated assumption:
 - **Nebulae in other galaxies are placed in their host's disc.** The catalogue gives each only its host's distance. That depth is an assumption, not a measurement.
 - **Nebula distances by association.** About 100 of the 1,198 nebulae have no measured distance of their own and take that of the cluster inside them or the nearest molecular cloud. Some are wrong (the Pencil Nebula lands at 1,962 pc; it is about 250 pc).
 - **Reflection nebulae with no catalogued brightness** are drawn faint; the value is a judgement.
+- **The Orion Nebula and the Pleiades' nebulosity have recipes of their own** (a smooth blister facing the Sun with the Trapezium core, the Bar and the Fish's Mouth; thin parallel dust streaks). Both are sheets facing the Sun, so they read best from near the Sun and flatten to a smooth glow when seen edge-on. Their shapes are drawn by hand, not from data.
 
 ### The info card and Wikipedia
 
@@ -121,7 +123,9 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 ### The deep universe
 
 - The map ends at the cosmic microwave background, 45.2 billion light years away (redshift 1089, Planck 2018 cosmology). Everything is plotted where it is now; past 330 million light years the panel also gives the redshift of where you are and how long ago the light we see from there set out.
+- **Quasars and the footprint of the survey**: the only measured objects past 870 million light years are the SDSS quasars, and they are drawn as points, nothing more. Their sky coverage is the survey's: you will see wedges, stripes and an empty half of the sky where SDSS did not observe (and a gap along the Milky Way). That is real, not a bug and not the cosmic web. The layer says nothing about structure: the catalogue is a flux-limited sample of the brightest quasars, so it thins with distance whatever the universe does. Their brightness is not the catalogue's (a hash of the index varies it a little). Quasars farther than the survey's reach are not missing in the universe, only unseen by SDSS. The layer is revealed by showing a growing subset of the quasars, chosen by a hash of each one's catalogue index, from none at 200 million parsecs from the Sun to all of them by 5 billion; from far out the subset thins further and the points shrink and dim, so that the survey seen from the wall stays a pattern of points (two caps cut by the Milky Way's plane) and not a glow. Hiding quasars is all the subsetting does: none is added or moved. Points also fade out within 300 to 1,200 million parsecs of the camera. these are display choices. Positions are quantised to 0.0055 degrees and 0.22 megaparsecs, and a quasar's redshift includes its own motion, which is not corrected for.
 - Between the survey (870 million light years) and the wall nothing measured is drawn: only the procedural fill.
+- The glow of the cosmic web is only as good as the catalogue. It thins with distance and the pipeline's correction for that is a statistical guess, so far filaments are fainter and patchier than they are. Behind the plane of the Milky Way, dust hides the galaxies (the zone of avoidance): the dark band there in the glow is a gap in the survey, not an emptiness in the universe. The glow ends at the survey's edge, which is not the edge of the web.
 - The wall is the microwave background as seen from the Earth. Every place in the universe has its own, so flying up to ours is a convention of this map. It is kept dim and appears only from 20 billion light years out, once the galaxies have thinned to almost none. The flight stops at 94% of the way, where the picture still reads as a wall.
 
 ### Solar System and exoplanets
@@ -143,7 +147,7 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 
 ### Not verified
 
-- **Visual review**: seven rounds with an independent critic that sees only the renders have not reached the brief's "nothing above minor". Round seven (v0.9.1, 60 renders) found no blockers, 11 majors and 17 minors. Open: the Milky Way's star grain reads as speckle; galaxies seen close are soft, and a small face-on spiral is a textbook pinwheel; the Magellanic Clouds are smooth ovals; the Pleiades' nebulosity is puffy and the Orion nebula grainy inside; Saturn's rings are flat; the cosmic web's glow is broad crossing bands. No rectangles, seams or banding, and nothing pops between frames.
+- **Visual review**: seven rounds with an independent critic that sees only the renders have not reached the brief's "nothing above minor". Round seven (v0.9.1, 60 renders) found no blockers, 11 majors and 17 minors. Open: the Milky Way's star grain reads as speckle; galaxies seen close are soft, and a small face-on spiral is a textbook pinwheel; the Magellanic Clouds are smooth ovals; Saturn's rings are flat; the cosmic web's glow is broad crossing bands. No rectangles, seams or banding, and nothing pops between frames.
 - **Phones**: the touch controls have been used on a Galaxy S23, but not tested methodically, and its frame rate is unmeasured.
 - **Sharing a view** (image plus a link carrying position and heading) is not built.
 
@@ -164,7 +168,7 @@ Download:
 
 - `index.html` is 157 kB (58 kB gzipped) and holds all the code.
 - Needed before the first frame: about 0.9 MB (the page, the star and galaxy indexes, the detailed galaxies and the first star tile).
-- Streamed afterwards as you fly: star tiles 42 MB in 1,797 files (the view from Earth uses about 14 MB), galaxy tiles 5.6 MB, names, nebulae and exoplanets 0.9 MB, the Earth image 2.3 MB, the Moon and planet maps 3.9 MB (each fetched on the way to its body), the microwave background 1.2 MB (fetched a few billion light years out), the galaxy density grid 0.8 MB.
+- Streamed afterwards as you fly: star tiles 42 MB in 1,797 files (the view from Earth uses about 14 MB), galaxy tiles 5.6 MB, names, nebulae and exoplanets 0.9 MB, the Earth image 2.3 MB, the Moon and planet maps 3.9 MB (each fetched on the way to its body), the microwave background 1.2 MB (fetched a few billion light years out), the quasars 4.5 MB (fetched some hundreds of megaparsecs out), the galaxy density grid 4.5 MB.
 
 ## Running it yourself
 
