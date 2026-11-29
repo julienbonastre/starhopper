@@ -19,6 +19,7 @@ import { PLANETS, orbitPoints, jdNow } from './solar.js';
 import { retarget } from './flight.js';
 import { facts, wiki } from './info.js';
 import { redshiftAt, lookback, distanceAt, EDGE, Z_FIRST } from './cosmo.js';
+import { initExo, orbitAU, orbitPlane, AU_PC, RE_PC, REACH } from './exo.js';
 
 const body = document.body, canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -118,6 +119,22 @@ async function main() {
   place(0, bodies.night());
   // the picture comes first: figures and names are off until asked for
   const exoPlanets = new Map(); let exoMethods = [];      // a host's search row -> its planets; how each was found
+  // the planets themselves: each one's search row -> [its archive row, its star's name]; per host, its planets' rows
+  // and (once the camera has been in the system) their labels
+  const exoOne = new Map(), exoRows = [], exoLabels = new Map();
+  let exoSys = { update() {}, draw() {}, active: { host: -1, n: 0 } };
+  // Start a fly-to to a search row. A star whose planets' orbits are known is approached to where the whole system
+  // is in view, and from 26 degrees above the orbits: straight in from the Earth they are edge-on, one line.
+  const hostOf = new Map(), hostQ = new Float64Array(4);
+  function flyRow(r) {
+    going = r;
+    const h = hostOf.get(r);
+    if (!h || r[5] >= 0.0004) { flyTo(r[2], r[3], r[4], r[5], 9); return; }
+    const { e1, e2 } = orbitPlane(h), n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const at = [0, 1, 2].map((a) => r[2 + a] + r[5] * (-e1[a] * 0.9 + n[a] * 0.44));
+    lookQuat(hostQ, r[2] - at[0], r[3] - at[1], r[4] - at[2], n[0], n[1], n[2]);
+    flyTo(at[0], at[1], at[2], r[5] * 0.03, 9, hostQ);
+  }
   const show = { lines: false, names: false, proc: true, sound: true, exo: false, trails: true, capture: false };
   const labelLimit = { star: 0, con: 0, body: 0, deep: 0, galaxy: 0, target: 99 };
   const kindGain = { star: 1, con: 1, body: 1, deep: 1, galaxy: 1, target: 1 };
@@ -142,14 +159,14 @@ async function main() {
     else if (code === 'KeyO') { setLock(!flight.lock); if (target.on) flash(flight.lock ? 'Locked on to ' + target.name : 'Lock released'); }
     else if (code === 'Comma') stepRate(-1, shifted); else if (code === 'Period') stepRate(1, shifted); else if (code === 'Slash') clockNow(); else if (code === 'KeyT') togglePause();
     else if (code === 'KeyI') { if (target.on) showInfo(!$('info').classList.contains('on')); }
-    else if (code === 'KeyG') { if (target.on) { (going = target.row, flyTo(target.x, target.y, target.z, target.stop, 9)); flash(target.name); } }
+    else if (code === 'KeyG') { if (target.on) { flyRow(target.row); flash(target.name); } }
     else if (code === 'Touch') $('ctx').hidden = true;
     else if (code === 'Tap' || code === 'DoubleTap' || code === 'Hold') {
       const nx = flight.tapX / innerWidth * 2 - 1, ny = 1 - flight.tapY / innerHeight * 2, f = 1 / Math.tan(cam.fov / 2), asp = innerWidth / innerHeight;
       let dx = cam.right[0] * nx * asp / f + cam.up[0] * ny / f + cam.fwd[0], dy = cam.right[1] * nx * asp / f + cam.up[1] * ny / f + cam.fwd[1], dz = cam.right[2] * nx * asp / f + cam.up[2] * ny / f + cam.fwd[2];
       // the second tap of a double tap lands on what the first one targeted: it must not let it go again
       const n = Math.hypot(dx, dy, dz); pick(dx / n, dy / n, dz / n, code === 'DoubleTap');
-      if (code === 'DoubleTap' && target.on) (going = target.row, flyTo(target.x, target.y, target.z, target.stop, 9));
+      if (code === 'DoubleTap' && target.on) flyRow(target.row);
       // held on something: offer to go there, in a small menu beside the finger
       if (code === 'Hold' && target.on) {
         const c = $('ctx'); flight.menu = true; $('ctxn').textContent = target.name;
@@ -218,7 +235,7 @@ async function main() {
   // Search: the best few matches are listed as you type. Exact names first, then names that start with what was
   // typed, then a word in the name that does, then anywhere in it, then the letters in order with gaps (a typo's
   // worth of slack). Picking one makes it the target; its Fly button, or Enter, goes there.
-  const KIND = ['star', 'galaxy', 'Solar System', 'nebula or cluster'];
+  const KIND = ['star', 'galaxy', 'Solar System', 'nebula or cluster', 'planet of another star'];
   function search(text, max = 7) {
     const q = text.trim().toLowerCase().replace(/^m(\d)/, 'm $1').replace(/^ngc(\d)/, 'ngc $1').replace(/^ic(\d)/, 'ic $1'); if (!q) return [];
     const hits = [], seen = new Set();
@@ -235,7 +252,7 @@ async function main() {
     return out;
   }
   let sugHits = [];
-  const flyHit = (r) => { $('find').blur(); setTarget(r); launch(); going = r; flyTo(r[2], r[3], r[4], r[5], 9); state.snapSoon = 0; };
+  const flyHit = (r) => { $('find').blur(); setTarget(r); launch(); flyRow(r); state.snapSoon = 0; };
   function suggest() {
     sugHits = search($('find').value, MOBILE ? 5 : 7);
     $('sug').replaceChildren(...sugHits.map((r, i) => {
@@ -312,17 +329,17 @@ async function main() {
     saves.push({ n: n.slice(0, 40), p: [cam.p[0], cam.p[1], cam.p[2]], q: [cam.q[0], cam.q[1], cam.q[2], cam.q[3]] });
     keep('starhopperSaves', JSON.stringify(saves)); $('svn').value = ''; drawSaves(); $('s').textContent = 'Saved: ' + n;
   };
-  $('ctxgo').onclick = () => { $('ctx').hidden = true; flight.menu = false; if (target.on) { (going = target.row, flyTo(target.x, target.y, target.z, target.stop, 9)); flash(target.name); } };
+  $('ctxgo').onclick = () => { $('ctx').hidden = true; flight.menu = false; if (target.on) { flyRow(target.row); flash(target.name); } };
   // the bar under a target: go there (or stop going there), or let it go
   // Stop means stop: without this a throttle held up to hurry the trip would carry straight on
-  $('tbgo').onclick = () => { if (flight.goto) { cancelGoto(); halt(); } else if (target.on) { (going = target.row, flyTo(target.x, target.y, target.z, target.stop, 9)); flash(target.name); } };
+  $('tbgo').onclick = () => { if (flight.goto) { cancelGoto(); halt(); } else if (target.on) { flyRow(target.row); flash(target.name); } };
   // The info card: what the catalogue says about the target, then a few lines and a picture from Wikipedia if it
   // has a page that is plainly about this object. Built with text nodes only: nothing fetched is parsed as HTML.
   let infoRow = null, infoAt = 0;
   const infoEl = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
   function showFacts(r) {
     const cd = Math.hypot(r[2] - cam.p[0], r[3] - cam.p[1], r[4] - cam.p[2]), ed = Math.hypot(r[2] - bodies.pos(3, 0), r[3] - bodies.pos(3, 1), r[4] - bodies.pos(3, 2));
-    const f = facts(r, cd, ed, exoPlanets.get(r), exoMethods);
+    const f = facts(r, cd, ed, exoPlanets.get(r), exoMethods, exoOne.get(r));
     $('inff').replaceChildren(...f.facts.flatMap(([k, v]) => [infoEl('dt', k), infoEl('dd', v)]));
     $('infl').textContent = f.line; $('infl').hidden = !f.line;
     infoAt = performance.now();
@@ -441,7 +458,15 @@ async function main() {
     for (let i = 0; i < deep.count; i++) index.push([deep.name(i).toLowerCase(), deep.name(i), deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.radius(i) * 2.6, deep.absmag(i), 3, deep.radius(i)]);
     // (a few hosts are filed under another name than their planets carry, Kepler-90 under KOI-351: both are searchable)
     exoMethods = exo.methods || [];
-    exo.hosts.forEach((h, k) => { for (const n of [h[0], ...(h[5] ? h[5].split(',') : [])]) { const row = [n.trim().toLowerCase(), n.trim() + (h[4] > 1 ? ', ' + h[4] + ' planets' : ', 1 planet'), h[1], h[2], h[3], 0.0004, 30, 0, 0]; index.push(row); if (exo.planets) exoPlanets.set(row, exo.planets[k]); } });
+    // a fly-to stops where the whole system is in view: three times its widest orbit out (83 AU if no orbit is known)
+    const hostStop = (k) => { let a = 0; if (exo.planets) for (const p of exo.planets[k]) a = Math.max(a, orbitAU(p) || 0); return a ? Math.min(0.0004, Math.max(3 * a * AU_PC, 2e-7)) : 0.0004; };
+    exo.hosts.forEach((h, k) => { for (const n of [h[0], ...(h[5] ? h[5].split(',') : [])]) { const row = [n.trim().toLowerCase(), n.trim() + (h[4] > 1 ? ', ' + h[4] + ' planets' : ', 1 planet'), h[1], h[2], h[3], hostStop(k), 30, 0, 0]; index.push(row); if (exo.planets) { exoPlanets.set(row, exo.planets[k]); hostOf.set(row, h); } } });
+    // Each planet can be searched for and flown to. Until the camera is in its system it stands at its star; from
+    // then on its row follows it round its orbit (see the frame loop), as the Sun's planets' rows do.
+    if (exo.planets) {
+      exoSys = initExo(gpu, globalsBuf, exo.hosts, exo.planets);
+      exo.hosts.forEach((h, k) => { exoRows[k] = exo.planets[k].map((p) => { const a = orbitAU(p), rad = p[3] !== null ? p[3] * RE_PC : 0, row = [p[0].toLowerCase(), p[0], h[1], h[2], h[3], rad ? rad * 5 : (a || 0.1) * AU_PC * 0.05, 20, 4, rad]; index.push(row); exoOne.set(row, [p, h[0]]); return row; }); });
+    }
     // "Inside the Orion nebula" goes where the catalogue puts it: a little in from the near edge, looking through the heart
     { const i = deep.find('Great Orion Nebula'); if (i >= 0) { const c = [deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2)], n = Math.hypot(...c), k = 1 - deep.radius(i) * 0.55 / n; place(3, { p: [c[0] * k, c[1] * k, c[2] * k], at: c, up: [0, 0, 1] }); } }
   });
@@ -554,6 +579,26 @@ async function main() {
     deep.update((1 / Math.tan(cam.fov / 2)) * (H / pxScale) * 0.5);
     exoFade += ((show.exo ? 1 : 0) - exoFade) * (1 - Math.exp(-dt * 5));
     markers.update(exoFade);
+    // the planets of the system the camera is in: placed for the clock's date, with their rows, labels and any
+    // target or fly-to that is on one of them carried along
+    // close to one of them (within 300 of its radii), the camera is carried round with it, as it is by the Sun's planets
+    let ride = -1; const rideAt = [0, 0, 0];
+    if (exoSys.active.host >= 0) { const A = exoSys.active; for (let k = 0; k < A.n; k++) if (A.has[k] && A.radius[k] > 0 && Math.hypot(A.pos[k][0] - cam.p[0], A.pos[k][1] - cam.p[1], A.pos[k][2] - cam.p[2]) < 300 * A.radius[k]) { ride = k; rideAt[0] = A.pos[k][0]; rideAt[1] = A.pos[k][1]; rideAt[2] = A.pos[k][2]; } }
+    const rodeHost = exoSys.active.host;
+    exoSys.update(simJd, dt);
+    if (ride >= 0 && exoSys.active.host === rodeHost) { const q = exoSys.active.pos[ride]; for (let a = 0; a < 3; a++) { const d = q[a] - rideAt[a]; cam.p[a] += d; rode[a] += d; } exoSys.update(simJd, 0); }
+    if (exoSys.active.host >= 0) {
+      const A = exoSys.active, rows = exoRows[A.host];
+      let lab = exoLabels.get(A.host);
+      if (!lab) exoLabels.set(A.host, lab = rows.slice(0, A.n).map((r) => labels.add(r[1], 'body', r[2], r[3], r[4], NaN, REACH, r[8] * 2.5, -9, r[8])));
+      for (let k = 0; k < A.n; k++) {
+        if (!A.has[k]) continue;
+        const r = rows[k], [x, y, z] = A.pos[k], lb = labels.items[lab[k]];
+        r[2] = x; r[3] = y; r[4] = z; lb.x = x; lb.y = y; lb.z = z;
+        if (target.on && target.row === r) { target.x = x; target.y = y; target.z = z; const tl = labels.items[tgtLabel]; tl.x = x; tl.y = y; tl.z = z; }
+        if (going === r && flight.goto) retarget(x, y, z);
+      }
+    }
 
     gf[0] = cam.right[0]; gf[1] = cam.right[1]; gf[2] = cam.right[2]; gf[3] = 1 / Math.tan(cam.fov / 2);
     gf[4] = cam.up[0]; gf[5] = cam.up[1]; gf[6] = cam.up[2]; gf[7] = W / H;
@@ -625,6 +670,7 @@ async function main() {
     if (!sk.lines) lines.draw(pass);
     if (!sk.stars) stars.draw(pass, starGain);
     markers.draw(pass);
+    exoSys.draw(pass);
     if (!sk.bodies) bodies.draw(pass);
     if (!sk.labels) labels.draw(pass);
     pass.end();
