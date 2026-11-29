@@ -111,6 +111,7 @@ These move or interpret catalogue entries, on a stated assumption:
 - **Nebulae in other galaxies are placed in their host's disc.** The catalogue gives each only its host's distance. That depth is an assumption, not a measurement.
 - **Nebula distances by association.** About 100 of the 1,198 nebulae have no measured distance of their own and take that of the cluster inside them or the nearest molecular cloud. Some are wrong (the Pencil Nebula lands at 1,962 pc; it is about 250 pc).
 - **Reflection nebulae with no catalogued brightness** are drawn faint; the value is a judgement.
+- **The Orion Nebula and the Pleiades' nebulosity have recipes of their own** (a smooth blister facing the Sun with the Trapezium core, the Bar and the Fish's Mouth; thin parallel dust streaks). Both are sheets facing the Sun, so they read best from near the Sun and flatten to a smooth glow when seen edge-on. Their shapes are drawn by hand, not from data.
 
 ### The info card and Wikipedia
 
@@ -139,7 +140,7 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 
 ### Not verified
 
-- **Visual review**: seven rounds with an independent critic that sees only the renders have not reached the brief's "nothing above minor". Round seven (v0.9.1, 60 renders) found no blockers, 11 majors and 17 minors. Open: the Milky Way's star grain reads as speckle; galaxies seen close are soft, and a small face-on spiral is a textbook pinwheel; the Magellanic Clouds are smooth ovals; the Pleiades' nebulosity is puffy and the Orion nebula grainy inside; Saturn's rings are flat; the cosmic web's glow is broad crossing bands. No rectangles, seams or banding, and nothing pops between frames.
+- **Visual review**: seven rounds with an independent critic that sees only the renders have not reached the brief's "nothing above minor". Round seven (v0.9.1, 60 renders) found no blockers, 11 majors and 17 minors. Open: the Milky Way's star grain reads as speckle; galaxies seen close are soft, and a small face-on spiral is a textbook pinwheel; the Magellanic Clouds are smooth ovals; Saturn's rings are flat; the cosmic web's glow is broad crossing bands. No rectangles, seams or banding, and nothing pops between frames.
 - **Phones**: the touch controls have been used on a Galaxy S23, but not tested methodically, and its frame rate is unmeasured.
 - **Sharing a view** (image plus a link carrying position and heading) is not built.
 

@@ -52,7 +52,7 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
   if (i.psf.x > 0.0) {
     let r2 = dot(i.uv, i.uv) / (i.psf.y * i.psf.y);
     var tint = HA;
-    if (kind == 6.0) { tint = DUSTBLUE; } else if (kind == 1.0) { tint = OLDSTAR; } else if (kind == 0.0) { tint = YOUNGSTAR; } else if (kind == 3.0) { tint = O3; }
+    if (kind == 6.0 || kind == 11.0) { tint = DUSTBLUE; } else if (kind == 1.0) { tint = OLDSTAR; } else if (kind == 0.0) { tint = YOUNGSTAR; } else if (kind == 3.0) { tint = O3; }
     col += mix(vec3f(1.0), tint, 0.6) * i.psf.x * exp(-0.5 * r2);
   }
   if (i.prm.w > 0.0) {
@@ -64,8 +64,9 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
       let h = sqrt(1.0 - p2);
       let t0 = max(b - h, 0.0); let t1 = b + h;
       if (t1 > t0) {
-        let gas = kind != 6.0;
-        let N = select(18.0, 26.0, gas);
+        let gas = kind != 6.0 && kind != 11.0;
+        var N = select(18.0, 26.0, gas);
+        if (kind == 10.0) { N = 30.0; } else if (kind == 11.0) { N = 32.0; }
         let jit = ign(i.pos.xy);
         var acc = vec3f(0.0); var tr = 1.0;
         let dt = (t1 - t0) / N;
@@ -92,6 +93,32 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             let sh = exp(-(r - 0.8) * (r - 0.8) / 0.012);
             let fil = pow(1.0 - abs(2.0 * n2 - 1.0), 6.0);
             em = mix(HA, O3, n1) * (1.0 / 0.22) * sh * fil + vec3f(0.5, 0.6, 1.0) * 0.25 * exp(-r * r / 0.05);
+          } else if (kind == 10.0) {
+            // The Orion Nebula, M42: a blister of ionised gas on the face of its molecular cloud, opening toward us.
+            // Everything here is smooth on purpose (broad Gaussians and soft low-frequency noise, no fine octave,
+            // no threshold), so the interior has structure at large scales and no grain: the Trapezium core, the
+            // Bar as a brighter ridge to its south-west, the Fish's Mouth as a dark wedge of dust in front of the
+            // glow on the north-west side, and fainter wings. The sheet is thin and faces the Sun (about -0.107,
+            // -0.990, 0.094 from the nebula), so a ray crosses it once and sees a face, not an average of layers.
+            let ez = vec3f(-0.107, -0.990, 0.094); let ex = normalize(cross(vec3f(0.0, 0.0, 1.0), ez)); let ey = cross(ez, ex);
+            let x = dot(q, ex); let y = dot(q, ey); let z = dot(q, ez);
+            let lo = clamp((vnoise(vec3f(x * 1.6, y * 1.6, z * 0.5) + sd * 0.3) - 0.5) * 2.4 + 0.5, 0.0, 1.0); let lo2 = clamp((vnoise(vec3f(x * 2.7, y * 2.7, z * 0.5) + sd * 0.3 + 5.0) - 0.5) * 2.4 + 0.5, 0.0, 1.0);
+            let zw = z + 0.12 * (lo - 0.5);
+            let sheet = exp(-zw * zw / 0.025);
+            let cx = x - 0.02; let cy = y - 0.0;
+            let dd = cx * cx + cy * cy;
+            let core = exp(-dd / 0.01) + 0.4 * exp(-dd / 0.05);
+            let fil = pow(1.0 - abs(2.0 * lo2 - 1.0), 1.6);
+            let body = exp(-(cx * cx * 0.7 + cy * cy) / 0.3) * (0.1 + 0.5 * lo + 2.0 * fil);
+            let bd = (-cx * 0.5 - cy * 0.866) - 0.3; let bl = (cx * 0.866 - cy * 0.5) - 0.05;   // the Bar, lying across the south-west
+            let bar = exp(-bd * bd / 0.004) * exp(-bl * bl / 0.12);
+            let halo = exp(-dd / 0.45) * (0.3 + 1.0 * lo2);
+            // the Fish's Mouth: a wedge of dust opening toward the north-west, pointing into the core
+            let wa = atan2(cy, cx); let da = wa - 2.35; let ln = sqrt(dd);
+            let wedge = exp(-da * da / (0.03 + 0.2 * ln)) * smoothstep(0.03, 0.14, ln) * (1.0 - smoothstep(0.4, 0.62, ln));
+            let hue = mix(vec3f(0.85, 1.0, 0.95), vec3f(1.0, 0.10, 0.2), smoothstep(0.08, 0.55, ln));
+            em = (hue * (core * 7.0 + body * 0.5) + vec3f(0.6, 1.0, 0.85) * bar * 1.4 + HA * halo * 0.5) * sheet * (1.0 - 0.7 * wedge) + DUSTBLUE * body * sheet * 0.1;
+            dust = wedge * 24.0 * exp(-(z - 0.1) * (z - 0.1) / 0.02);
           } else if (gas) {
             // emission nebula: a cavity blown into a molecular cloud by the stars in its middle. Thin ionised gas
             // glows in the cavity in filaments; where the dense cloud begins there is a bright ionisation front,
@@ -118,6 +145,23 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             let veil = smoothstep(thr, thr + 0.05, f) * (1.0 - smoothstep(thr + 0.05, thr + 0.13, f));
             em = (cool * (1.0 - dense) * (0.04 + fil) * 0.3 + hot * front * 1.2 + DUSTBLUE * veil * 0.1)
               * env * irr * 4.0 * smoothstep(0.0, 0.2, tc);
+          } else if (kind == 11.0) {
+            // the Pleiades' nebulosity: thin dust sheets lit by the cluster's stars, seen face-on from the Sun. Streaks
+            // with one preferred direction, parallel striations like the ones around Merope, faint and patchy, with
+            // no round puffs: the sheet is thin along the line of sight, so a ray crosses one set of streaks (a thick
+            // volume of them averaged into a veil), and every octave is stretched along the same axis.
+            let ec = vec3f(-0.50, -0.766, -0.409); let g = vec3f(0.62, -0.35, 0.70);
+            let ua = normalize(g - dot(g, ec) * ec); let ub = cross(ec, ua);
+            let aa = dot(q, ua); let bb = dot(q, ub); let cc = dot(q, ec);
+            let ccw = cc + 0.18 * (vnoise(vec3f(aa * 1.1, bb * 1.8, 0.5) + sd + 17.0) - 0.5);
+            let sheet = exp(-ccw * ccw / 0.03);
+            let s1 = vnoise(vec3f(aa * 0.8, bb * 11.0, 0.4) + sd);
+            let s2 = vnoise(vec3f(aa * 1.6 + bb * 0.5, bb * 18.0, 0.4) + sd + 9.0);
+            let pmask = 0.3 + 0.7 * smoothstep(0.36, 0.7, vnoise(vec3f(aa * 1.0, bb * 2.0, 0.3) + sd + 4.0));
+            let str1 = pow(1.0 - abs(2.0 * s1 - 1.0), 3.0); let str2 = pow(1.0 - abs(2.0 * s2 - 1.0), 3.0);
+            let hug = exp(-(aa * aa * 0.4 + bb * bb * 0.8) / 0.8) * (1.0 - smoothstep(0.3, 0.95, r));
+            em = mix(DUSTBLUE, vec3f(0.62, 0.76, 1.0), str1) * (str1 * 0.6 + str2 * 0.4 + 0.12) * pmask * sheet * hug * 2.4;
+            dust = pmask * sheet * hug * 0.12;
           } else {
             // dust clouds lit by starlight. A slow warp of the radius gives lobes and bays instead of a round outline
             let n3 = vnoise(vec3f(w2.z * 0.6 - w2.x * 0.8, w2.y, w2.z * 0.8 + w2.x * 0.6) * 2.9 + 3.7);
@@ -166,6 +210,9 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
     absmag[i] = o[7] !== null ? o[7] - 5 * Math.log10(Math.max(d, 1) / 10) : def[0] - 5 * Math.log10(o[6] / def[1]);
     lum[i] = Math.pow(10, -0.4 * absmag[i]) * 100 / (o[6] * o[6]);
   });
+  // recipes of their own in the shader (kind 10 and 11) for the Orion Nebula and the Pleiades' nebulosity
+  const shade = Uint8Array.from(kind);
+  objs.forEach((o, i) => { if (o[0] === 'Great Orion Nebula') shade[i] = 10; else if (lit.has(o)) shade[i] = 11; });
   const module = device.createShaderModule({ code: SHADER });
   const layout = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
@@ -197,7 +244,7 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
       if (d > R * 6e4) continue;                                    // far too small and faint to matter
       const isBig = big < BIG && R / Math.max(d, 1e-9) * k > 70, a = isBig ? outBig : out, o = (isBig ? big++ : live++) * 8;
       a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = R;
-      a[o + 4] = lum[i]; a[o + 5] = kind[i]; a[o + 6] = seed[i]; a[o + 7] = 0;
+      a[o + 4] = lum[i]; a[o + 5] = shade[i]; a[o + 6] = seed[i]; a[o + 7] = 0;
     }
     if (live) queue.writeBuffer(buf, 0, out, 0, live * 8);
     if (big) queue.writeBuffer(bufBig, 0, outBig, 0, big * 8);
