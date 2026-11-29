@@ -5,13 +5,17 @@
 // It is fetched (4.5 MB) only once the camera is a couple of hundred megaparsecs out, and goes to the GPU as it came:
 // two arrays of 16-bit numbers that the vertex shader unpacks. It fades in with the camera's distance from the Sun, so
 // the sky of home and the nearby universe are not covered in dots (from the Earth there would be 75 of them in every
-// square degree), and each point fades out as the camera comes up to it, so none swells into a blob.
+// square degree). It does so by showing a growing subset, not by dimming them all: a hash of each quasar's index is
+// compared with the gain, so at first a few of them show, each as a distinct point, and by full gain all do (very
+// faint points all over the frame would read as sensor noise). The subset only hides quasars; nothing is added or
+// moved. Each point also fades out as the camera comes up to it, and from far out the subset thins and the points
+// shrink and dim with distance, so that where the whole survey is a small patch of sky they stay points.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
 
 const SHADER = /*wgsl*/`
 ${GLOBALS}
-struct Q { gain: f32, step: f32, count: f32, px: f32, cam: vec3f, pad: f32 }
+struct Q { gain: f32, step: f32, count: f32, px: f32, cam: vec3f, bright: f32 }
 @group(0) @binding(1) var<uniform> Qu: Q;
 @group(0) @binding(2) var<storage, read> angles: array<u32>;
 @group(0) @binding(3) var<storage, read> dists: array<u32>;
@@ -23,19 +27,23 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   let r = f32(dq) * Qu.step; let c = cos(dec);
   let rel = vec3f(c * cos(ra), c * sin(ra), sin(dec)) * r - Qu.cam;
   let dist = length(rel);
+  // a growing subset (see the file comment): the same quasars every time, hidden or shown by their index
+  // (and from far out, the subset thins with distance as the patch of sky shrinks, so the same few points per
+  // square degree stay on screen: a survey seen from the wall is a shape drawn in points, not a glow)
+  let h1 = fract(f32(ii) * 0.61803399);
+  let far = 5.0e9 / max(dist, 5.0e9);
+  if (h1 >= Qu.gain * far * far) { return o; }
   // not near the camera: the galaxy grid and the fill own that part of the sky
-  // and dimmer the farther they are, so that from out near the wall, where the whole survey is a small patch of sky,
-  // the points do not pile up into a white blob
-  let amp = Qu.gain * smoothstep(3.0e8, 1.2e9, dist) * pow(5.0e9 / max(dist, 5.0e9), 2.5);
+  let amp = smoothstep(3.0e8, 1.2e9, dist) * far * sqrt(far);
   if (amp <= 0.0) { return o; }
   let p = project(rel);
   if (p.z > 1.0) { return o; }
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
-  let half = 1.6 * Qu.px;
+  let half = max(1.7 * far, 1.05) * Qu.px;
   o.pos = vec4f(p.xy + corner * half * 2.0 / G.viewport, 0.5, 1.0);
   o.uv = corner * half / Qu.px;
   // a little spread in brightness that is only a hash of the index: the catalogue gives no magnitude here
-  o.amp = amp * (0.55 + 0.45 * fract(f32(ii) * 0.61803399));
+  o.amp = amp * Qu.bright * (0.6 + 0.4 * fract(f32(ii) * 0.75487767));
   return o;
 }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
@@ -72,7 +80,7 @@ export function initQuasars(gpu, globalsBuf, base) {
     if (far > 1.5e8 && !asked) load();
     shown = bind ? Math.min(1, shown + dt * 0.7) : 0;
     if (gain <= 0 || !bind) return;
-    data[0] = 0.5 * gain * shown; data[3] = pxScale; data[4] = cam.p[0]; data[5] = cam.p[1]; data[6] = cam.p[2];
+    data[0] = gain * shown; data[7] = 0.8; data[3] = pxScale; data[4] = cam.p[0]; data[5] = cam.p[1]; data[6] = cam.p[2];
     queue.writeBuffer(buf, 0, data);
   }
   return { update, count: () => count, on: () => gain > 0 && !!bind, draw(pass) { if (gain <= 0 || !bind) return; pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.draw(4, count); } };
