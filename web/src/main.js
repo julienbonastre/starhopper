@@ -18,6 +18,7 @@ import { setSound, setVolume, setEngine, updateSound, level } from './audio.js';
 import { PLANETS, orbitPoints, jdNow } from './solar.js';
 import { retarget } from './flight.js';
 import { facts, wiki } from './info.js';
+import { redshiftAt, lookback, distanceAt, EDGE, Z_FIRST } from './cosmo.js';
 
 const body = document.body, canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -409,13 +410,13 @@ async function main() {
     if (ly < 1000) return ly.toFixed(ly < 10 ? 2 : 1) + ' ly';
     if (ly < 1e6) return (ly / 1e3).toFixed(ly < 1e4 ? 2 : 1) + ' kly';
     if (ly < 1e9) return (ly / 1e6).toFixed(ly < 1e7 ? 2 : 1) + ' Mly';
-    return (ly / 1e9).toFixed(2) + ' Gly';
+    return (ly / 1e9).toFixed(ly < 1e10 ? 2 : 1) + ' Gly';
   };
   const fmtSpeed = (v) => {
     const c = v / C_PC_S;
-    const cs = c < 0.01 ? (c * 299792.458).toFixed(0) + ' km/s' : c < 100 ? c.toFixed(2) + ' c' : c < 1e6 ? c.toFixed(0) + ' c' : c.toExponential(2).replace('e+', '×10^') + ' c';
+    const cs = c < 0.01 ? (c * 299792.458).toFixed(0) + ' km/s' : c < 100 ? c.toFixed(2) + ' c' : c < 1e6 ? c.toFixed(0) + ' c' : '';      // past a million times light, only the light years per second mean anything
     const ly = v * PC_LY;
-    return cs + (ly >= 0.01 ? '  ·  ' + (ly < 1000 ? ly.toFixed(ly < 10 ? 2 : 0) + ' ly/s' : ly < 1e6 ? (ly / 1e3).toFixed(1) + ' kly/s' : (ly / 1e6).toFixed(1) + ' Mly/s') : '');
+    return cs + (ly >= 0.01 ? (cs ? '  ·  ' : '') + (ly < 1000 ? ly.toFixed(ly < 10 ? 2 : 0) + ' ly/s' : ly < 1e6 ? (ly / 1e3).toFixed(1) + ' kly/s' : ly < 1e9 ? (ly / 1e6).toFixed(1) + ' Mly/s' : (ly / 1e9).toFixed(2) + ' Gly/s') : '');
   };
 
   // Everything the first frame does not need: names, constellation figures, nebulae and clusters, exoplanet hosts.
@@ -668,8 +669,11 @@ async function main() {
       $('hs').textContent = fmtSpeed(flight.speed);
       $('hd').textContent = fmtDist(Math.hypot(cam.p[0] - bodies.pos(3, 0), cam.p[1] - bodies.pos(3, 1), cam.p[2] - bodies.pos(3, 2)) - (bn.id === 3 ? bodies.radius(3) : 0));
       const fromMW = gal.near.id === 0 ? 0 : Math.hypot(cam.p[0] - gal.pos(0, 0), cam.p[1] - gal.pos(0, 1), cam.p[2] - gal.pos(0, 2));
-      $('scale').textContent = fromSol < 0.01 ? 'Solar System' : fromSol < 1500 ? 'Stellar neighbourhood' : fromMW < 60000 ? 'Milky Way' : fromMW < 1.6e6 ? 'Local Group' : 'Cosmic web';
-      $('hn').textContent = bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
+      $('scale').textContent = fromSol < 0.01 ? 'Solar System' : fromSol < 1500 ? 'Stellar neighbourhood' : fromMW < 60000 ? 'Milky Way' : fromMW < 1.6e6 ? 'Local Group' : fromSol < 3e8 ? 'Cosmic web' : fromSol < distanceAt(Z_FIRST) ? 'Deep universe' : fromSol < EDGE * 0.995 ? 'Before the first galaxies' : 'Edge of the observable universe';
+      // far enough out that distance is also time: the redshift of this place as seen from the Earth, and how long
+      // ago the light we see from here set out (the map puts things where they are now)
+      const zHere = fromSol > 1e8 ? redshiftAt(fromSol) : 0;
+      $('hn').textContent = bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : zHere > 0 ? 'redshift ' + (zHere < 10 ? zHere.toFixed(2) : zHere.toFixed(0)) + '  \u00b7  seen as it was ' + lookback(zHere).toFixed(lookback(zHere) < 10 ? 2 : 1) + ' billion years ago' : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
       if (show.sound) updateSound(Math.max(0, Math.min(1, flight.speed / Math.max(flight.context, 1e-12) / 6)), fromSol < 0.01 ? 0 : fromSol < 1500 ? 1 : fromMW < 60000 ? 2 : fromMW < 1.6e6 ? 3 : 4, Math.max(0, Math.min(1, 1 - Math.log10(Math.max(stars.near.dist, 1e-6) / 1e-4) / 4)));
       if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; }
       if (showPerf) { const s = stars.stats(), g2 = galPts.stats(); $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\n${W}x${H}  scale ${resScale.toFixed(2)}\n${s.drawn.toLocaleString()} stars in ${s.tiles} tiles\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.drawn.toLocaleString()} galaxies`; }

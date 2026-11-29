@@ -5,6 +5,10 @@
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
 import { NGP } from './poses.js';
+import { redshiftAt, Z_FIRST } from './cosmo.js';
+
+// redshift at each whole billion parsecs from the Sun (0 to 15), for the shader
+const ZTABLE = Array.from({ length: 16 }, (_, k) => redshiftAt(k * 1e9).toFixed(4)).join(', ');
 
 const SHADER = /*wgsl*/`
 ${GLOBALS}
@@ -18,6 +22,8 @@ fn pcg3(v: vec3u) -> vec3u {
   x.x += x.y * x.z; x.y += x.z * x.x; x.z += x.x * x.y; x ^= x >> vec3u(16u);
   x.x += x.y * x.z; x.y += x.z * x.x; x.z += x.x * x.y; return x;
 }
+const ZT = array<f32, 16>(${ZTABLE});
+fn redshift(D: f32) -> f32 { let x = clamp(D / 1.0e9, 0.0, 14.999); let i = u32(x); return mix(ZT[i], ZT[i + 1u], x - f32(i)); }
 fn vnoise(p: vec3f) -> f32 {
   let i = floor(p); var f = p - i; f = f * f * (3.0 - 2.0 * f);
   return textureSampleLevel(noiseTex, noiseSmp, (i + f + 0.5) / 64.0, 0.0).r;
@@ -36,7 +42,12 @@ fn vnoise(p: vec3f) -> f32 {
   // where the survey has run out for this class: beyond its reach, or behind the Milky Way's disc
   let sb = abs(dot(world, F.pole)) / max(D, 1.0);
   let need = max(smoothstep(F.lo, F.hi, D), (1.0 - smoothstep(0.09, 0.2, sb)) * smoothstep(1.5e7, 5.0e7, D));
-  if (need <= 0.0) { return o; }
+  // Looking far is looking back: there were fewer bright galaxies when the universe was young (about a sixth as
+  // many at redshift 4, a fiftieth at 8), and none before the first formed. Past that there is nothing to draw
+  // until the microwave background.
+  let z = redshift(D);
+  let young = pow(10.0, -0.25 * max(z - 1.0, 0.0)) * (1.0 - smoothstep(10.0, ${Z_FIRST}, z));
+  if (need * young <= 0.0) { return o; }
   // the web: a wall wherever one noise field crosses its mid-level, a filament where two walls meet, a cluster
   // where the filaments knot; voids everywhere else
   let q = world / 6.0e7;
@@ -44,7 +55,7 @@ fn vnoise(p: vec3f) -> f32 {
   let t2 = (vnoise(q.zxy * 1.1 + 41.7) * 0.7 + vnoise(q.yzx * 2.9 + 5.3) * 0.3 - 0.5) / 0.1;
   let r1 = exp(-t1 * t1 * 3.0); let r2 = exp(-t2 * t2 * 1.6);
   let web = 7.0 * r1 * r2 + 0.7 * r1 + 0.015;
-  if (u2.x >= F.expect * web * need) { return o; }
+  if (u2.x >= F.expect * web * need * young) { return o; }
   let absmag = F.mag + (u2.y - 0.5) * 2.0;
   let d2 = max(dot(rel, rel), 1.0);
   let fade = 1.0 - smoothstep(0.8, 1.0, max(abs(f32(g.x)), max(abs(f32(g.y)), abs(f32(g.z)))) / f32(F.n / 2));
@@ -57,7 +68,8 @@ fn vnoise(p: vec3f) -> f32 {
   let half = sigma * clamp(sqrt(2.0 * log(max(peak / 0.0008, 1.2))), 0.9, 3.6) + 1.0;
   o.pos = vec4f(p.xy + corner * half * 2.0 / G.viewport, 0.5, 1.0);
   o.uv = corner * half; o.prm = vec2f(peak, sigma);
-  o.col = mix(vec3f(1.0, 0.86, 0.68), vec3f(0.78, 0.86, 1.0), u2.z * u2.z);      // mostly old and yellow, some blue
+  // mostly old and yellow, some blue; the farther back, the younger and bluer their stars
+  o.col = mix(vec3f(1.0, 0.86, 0.68), vec3f(0.78, 0.86, 1.0), mix(u2.z * u2.z, sqrt(u2.z), smoothstep(0.5, 4.0, z)));
   return o;
 }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
