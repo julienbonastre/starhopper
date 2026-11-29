@@ -60,14 +60,15 @@ export function initCmb(gpu, globalsBuf, base) {
         { binding: 3, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' }) }] });
     }).catch(() => {});
   }
-  // Faint from a billion parsecs out, full from six billion: it is the destination, not a backdrop for home.
+  // Nothing until 20 billion light years out, where the galaxies have thinned to almost none, then slowly up to a
+  // dim backdrop by the end: it is the destination, and should never be louder than what is flown through.
   function update(dt) {
-    const far = Math.hypot(cam.p[0], cam.p[1], cam.p[2]), x = Math.max(0, Math.min(1, (far - 1e9) / 5e9));
+    const far = Math.hypot(cam.p[0], cam.p[1], cam.p[2]), x = Math.max(0, Math.min(1, (far - 6e9) / 7e9));
     gain = x * x * (3 - 2 * x);
-    if (far > 6e8 && !asked) load();
+    if (far > 4e9 && !asked) load();
     shown = bind ? Math.min(1, shown + dt * 0.7) : 0;         // eased in when the picture arrives
     if (gain <= 0 || !bind) return;
-    data[0] = cam.p[0] / EDGE; data[1] = cam.p[1] / EDGE; data[2] = cam.p[2] / EDGE; data[3] = 0.10 * gain * shown;
+    data[0] = cam.p[0] / EDGE; data[1] = cam.p[1] / EDGE; data[2] = cam.p[2] / EDGE; data[3] = 0.035 * gain * shown;
     queue.writeBuffer(buf, 0, data);
   }
   return { update, on: () => gain > 0 && !!bind, draw(pass) { if (gain <= 0 || !bind) return; pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.draw(3); } };

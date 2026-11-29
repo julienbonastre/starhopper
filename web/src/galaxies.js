@@ -404,8 +404,11 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
       if (tr < 0.01) { break; }
     }
     sum += acc * v.lum * omega * v.weight;
-    // from inside a galaxy, or close by, its glow is the light of stars that a camera would begin to resolve
-    stars += acc * v.lum * omega * v.weight * (1.0 - smoothstep(1.2, 3.0, length(oc)));
+    // From inside a galaxy's disc its glow is the light of stars that a camera would begin to resolve. Only from
+    // inside: the grain is fixed on the sky, and seen from outside, where the galaxy slides past, dots that do
+    // not move with it read as dust hanging in the air in front of it.
+    let inDisc = (1.0 - smoothstep(0.85, 1.15, length(ro.xy))) * (1.0 - smoothstep(0.03, 0.10, abs(ro.z)));
+    stars += acc * v.lum * omega * v.weight * inDisc;
   }
   // alpha: how much of this pixel is such starlight (the blit turns that share into grain)
   return vec4f(sum * G.exposure * G.diffuse * G.proc, dot(stars, vec3f(0.3333)) * G.exposure * G.diffuse * G.proc);
