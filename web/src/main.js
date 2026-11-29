@@ -21,6 +21,7 @@ import { facts, wiki } from './info.js';
 import { redshiftAt, lookback, distanceAt, EDGE, Z_FIRST } from './cosmo.js';
 import { initExo, orbitAU, orbitPlane, AU_PC, RE_PC, REACH } from './exo.js';
 import { initCmb } from './cmb.js';
+import { initQuasars } from './quasars.js';
 
 const body = document.body, canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -64,6 +65,7 @@ async function main() {
   const post = initPost(gpu, quality);
   const beyond = initBeyond(gpu, globalsBuf, gal.noise, [28, 22, 16][LEVEL]);
   const cmb = initCmb(gpu, globalsBuf, base);
+  const qso = initQuasars(gpu, globalsBuf, base);
   // nebulae, clusters and exoplanet hosts arrive after the first frame: until then these stand in for them
   let deep = { count: 0, near: { id: -1, edge: Infinity }, update() {}, draw() {}, hasBig: () => false }, markers = { count: 0, update() {}, draw() {} };
   // the planets are placed for today's date (?jd= pins it, for repeatable renders)
@@ -577,6 +579,7 @@ async function main() {
     gal.update(W, H, pxScale, pointGain, starGain);
     beyond.update(pointGain);
     cmb.update(dt);
+    qso.update(dt, pxScale);
     // the web's glow belongs to the largest scale only: megaparsecs from the nearest catalogued galaxy
     if (web) web.update(state.skip.web ? 0 : sm(2.5e6, 1.2e7, gn.id >= 0 ? gn.dist : 1e9));
     deep.update((1 / Math.tan(cam.fov / 2)) * (H / pxScale) * 0.5);
@@ -671,6 +674,7 @@ async function main() {
     if (!sk.deep) deep.draw(pass);
     if (!sk.galPts) galPts.draw(pass, pointGain);
     if (!sk.beyond) beyond.draw(pass);
+    if (!sk.qso) qso.draw(pass);
     if (!sk.lines) lines.draw(pass);
     if (!sk.stars) stars.draw(pass, starGain);
     markers.draw(pass);
@@ -756,6 +760,6 @@ async function main() {
     const budget = period * 1000;
     return { frameMs: stat(b.frame), gpuMs: stat(b.gpu), late: b.frame.filter((x) => x > budget * 1.6).length, gpuOver: b.gpu.filter((x) => x > 8.3).length, legs, size: [W, H], scale: resScale, level: LEVEL, mem: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
   };
-  window.SH = { audioLevel: level, audioTest: renderTest, flyPose, deep, bodies, pick, target, labels, bench: runBench, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], scale: resScale }), frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
+  window.SH = { audioLevel: level, audioTest: renderTest, flyPose, deep, bodies, pick, target, labels, bench: runBench, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], scale: resScale }), frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, qso, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
 }
 main().catch((e) => { console.error(e); body.className = 'l e'; $('s').textContent = (e.cause ? '' : 'Failed to start: ') + e.message; });
