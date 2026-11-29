@@ -20,7 +20,7 @@ const NOISE_STUB = /*wgsl*/`fn vnoise(p: vec3f) -> f32 { return 0.5; }
 `;
 const MODEL = /*wgsl*/`
 const THIN = 0.74;
-struct GalP { fb: f32, rb: f32, h: f32, hz: f32, hzt: f32, col: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32, wob: f32 }
+struct GalP { fb: f32, rb: f32, h: f32, hz: f32, hzt: f32, col: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32, wob: f32, irr: f32, seed: f32 }
 // Hubble sequence: 0 E, 1 S0, 2 Sa, 3 Sab, 4 Sb, 5 Sbc, 6 Sc, 7 Scd, 8 Sd/Sm, 9 Irr
 const FB = array<f32, 10>(1.0, 0.55, 0.42, 0.34, 0.26, 0.18, 0.12, 0.08, 0.04, 0.0);
 const PITCH = array<f32, 10>(9.0, 9.0, 9.0, 11.0, 14.0, 17.0, 20.0, 24.0, 28.0, 30.0);
@@ -44,6 +44,9 @@ fn galParams(t: u32, flat: f32, seed: u32) -> GalP {
   p.wind = select(-1.0, 1.0, (seed & 2u) != 0u);
   p.phase = f32((seed >> 8u) & 255u) * 0.0246;
   p.wob = 0.0;                                   // arm wander where there is no fine detail yet (the sprite sets it)
+  // irregulars (type 9) are drawn by irrLight: 1 any, 2 the Large Magellanic Cloud (bit 6), 3 the Small (bit 7)
+  p.irr = 0.0; p.seed = f32(seed & 16777215u);
+  if (b == 9u) { p.irr = select(select(1.0, 2.0, (t & 64u) != 0u), 3.0, (t & 128u) != 0u); p.bar = 0.0; }
   return p;
 }
 // Surface brightness is shown as the flux falling on one pixel of a reference view (1000 px tall, 60 degrees), so the
@@ -69,6 +72,87 @@ fn galNoise(q: vec3f, sd: f32, t: f32, foot: f32) -> vec4f {
   }
   return vec4f(0.5 + (o.x - 0.5) * 0.6 + (o.y - 0.5) * 0.4, o.z, 0.5 + fine * 1.7, 0.5 + sum);
 }
+// Irregular galaxies. They have no bulge and no nucleus: their light is a lopsided, patchy body whose pieces differ
+// from galaxy to galaxy. Each is a sum of Gaussian blobs in the disc plane (radii in galaxy radii; the weights add up
+// to 1, so the total light is the catalogued one), placed from the galaxy's seed, so it is the same in every frame.
+// The two Magellanic Clouds are shaped by hand after the real ones: the Large has an off-centre stellar bar, a
+// lopsided disc, one ragged arm and 30 Doradus (the brightest star-forming knot, beyond the bar's eastern end); the
+// Small is a bent wedge, brighter at one end and clumpy. Returns colour times surface density (integral 1).
+fn rnd(i: u32) -> f32 {
+  var x = i * 747796405u + 2891336453u; x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u; return f32((x >> 22u) ^ x) / 4294967296.0;
+}
+fn gs2(d: vec2f, s: vec2f) -> f32 { let u = d / s; return exp(-0.5 * dot(u, u)) / (6.2831853 * s.x * s.y); }
+fn rot2(p: vec2f, a: f32) -> vec2f { let c = cos(a); let s = sin(a); return vec2f(p.x * c + p.y * s, -p.x * s + p.y * c); }
+fn irrLight(q: vec2f, p: GalP, nf: f32, detail: f32) -> vec3f {
+  let sd = u32(p.seed);
+  let mot = mix(1.0, clamp(0.2 + 1.6 * nf, 0.25, 2.0), detail);      // fine mottling, only where there is detail to show
+  let mid = mix(OLD, YOUNG, 0.22);
+  var c = vec3f(0.0);
+  if (p.irr < 1.5) {
+    // any irregular: a lopsided ellipse, sometimes a loose bar, and half a dozen star-forming knots
+    let a0 = 6.2831853 * rnd(sd); let ell = 0.62 + 0.25 * rnd(sd + 1u);
+    let c0 = vec2f(rnd(sd + 2u) - 0.5, rnd(sd + 3u) - 0.5) * 0.16;
+    let qq = rot2(q - c0, a0);
+    let wb = 0.14 * step(0.45, rnd(sd + 4u));
+    c += mid * (0.46 - wb) * gs2(qq, vec2f(0.34, 0.34 * ell)) * mot;
+    c += OLD * wb * gs2(rot2(q - c0 - 0.05 * vec2f(cos(a0 + 1.0), sin(a0 + 1.0)), a0 + 0.3), vec2f(0.17, 0.06)) * mot;
+    c += OLD * 0.1 * gs2(q, vec2f(0.6, 0.5)) * 0.5;
+    for (var i = 0u; i < 6u; i++) {
+      let k = sd + 16u + i * 5u;
+      let rr = 0.06 + 0.40 * rnd(k); let an = 6.2831853 * rnd(k + 1u);
+      let pk = c0 + rot2(vec2f(cos(an) * rr, sin(an) * rr * ell), -a0);
+      let w = 0.04 * (0.5 + rnd(k + 2u)) + select(0.0, 0.035, i == 0u);
+      let hot = smoothstep(0.65, 1.0, rnd(k + 3u));
+      c += mix(YOUNG, HII * 1.3, hot) * w * gs2(q - pk, vec2f(1.0, 1.0) * (0.04 + 0.03 * rnd(k + 4u))) * mix(1.0, mot, 0.5);
+    }
+    return c;
+  }
+  if (p.irr < 2.5) {
+    // Large Magellanic Cloud. The disc's centre lies off the bar's, and the bar is a little askew to it.
+    c += mid * 0.46 * gs2(rot2(q - vec2f(0.07, -0.04), 0.35), vec2f(0.37, 0.30)) * mot;
+    c += OLD * 0.28 * gs2(rot2(q, 0.14), vec2f(0.15, 0.05)) * mix(1.0, mot, 0.7);
+    // 30 Doradus (the Tarantula): beyond the bar's eastern end and a little north of it, wrapped in glowing gas
+    let dor = vec2f(0.32, 0.09);
+    c += mix(YOUNG, HII * 1.4, 0.55) * 0.03 * gs2(q - dor, vec2f(0.036, 0.036));
+    c += HII * 0.018 * gs2(q - dor, vec2f(0.07, 0.06));
+    // other knots, most of them on the eastern side as in the real cloud
+    for (var i = 0u; i < 7u; i++) {
+      let k = sd + 40u + i * 5u;
+      let pk = vec2f(0.0 + 0.5 * rnd(k), -0.30 + 0.6 * rnd(k + 1u));
+      let w = 0.012 * (0.5 + rnd(k + 2u));
+      c += mix(YOUNG, HII, smoothstep(0.6, 1.0, rnd(k + 3u)) * 0.8) * w * gs2(q - pk, vec2f(1.0) * (0.038 + 0.025 * rnd(k + 4u))) * mix(1.0, mot, 0.5);
+    }
+    // one ragged arm, off the bar's western end and round to the south (a logarithmic curve, broken into stretches)
+    let ar = length(q - vec2f(0.03, -0.02)); let th = atan2(q.y - -0.02, q.x - 0.03);
+    let ph = fract((th - 3.0) / 6.2831853 + 1.0) * 6.2831853;           // 0 at the bar's western end, turning anticlockwise
+    let ra = 0.30 * exp(0.5 * ph);
+    let on = smoothstep(0.0, 0.3, ph) * (1.0 - smoothstep(1.7, 2.3, ph));
+    let rag = 0.35 + 0.65 * smoothstep(0.2, 0.8, 0.5 + 0.5 * sin(ph * 5.0 + p.seed * 0.001));
+    c += mix(YOUNG, OLD, 0.4) * 0.05 * on * rag * exp(-0.5 * (ar - ra) * (ar - ra) / 0.0025) / 0.13 * mix(1.0, mot, 0.6);
+    c += OLD * 0.08 * gs2(q - vec2f(0.05, 0.0), vec2f(0.55, 0.5));
+    return c;
+  }
+  // Small Magellanic Cloud: a wedge that bends like a comma, fat and bright at its south-western end (x < 0), thin and faint
+  // toward the north-east, with its light in clumps and no peak at the middle
+  let r = rot2(q, 0.4);
+  let x0 = -0.14; let yc = 0.3 * r.x * r.x;
+  let w = mix(0.17, 0.05, smoothstep(-0.3, 0.65, r.x));
+  let dx = r.x - x0;
+  let along = select(exp(-dx / 0.35), exp(-0.5 * dx * dx / 0.04), dx < 0.0) / 0.6007;
+  let dy = r.y - yc;
+  c += mix(OLD, YOUNG, 0.3) * 0.7 * along * exp(-0.5 * dy * dy / (w * w)) / (2.5066 * w) * mix(1.0, mot, 0.85);
+  c += OLD * 0.10 * gs2(r - vec2f(0.2, 0.1), vec2f(0.5, 0.32));
+  for (var i = 0u; i < 7u; i++) {
+    let k = sd + 60u + i * 5u;
+    let xk = -0.32 + 0.9 * rnd(k) * rnd(k + 5u) + 0.25 * rnd(k + 6u);
+    let pk = vec2f(xk, 0.3 * xk * xk + (rnd(k + 1u) - 0.5) * mix(0.28, 0.08, smoothstep(-0.3, 0.65, xk)));
+    let wk = 0.016 * (0.5 + rnd(k + 2u)) * mix(1.4, 0.7, smoothstep(-0.3, 0.5, xk));
+    c += mix(YOUNG, HII, smoothstep(0.7, 1.0, rnd(k + 3u)) * 0.7) * wk * gs2(r - pk, vec2f(1.0) * (0.038 + 0.025 * rnd(k + 4u))) * mix(1.0, mot, 0.5);
+  }
+  // the brightest knot, near the bright end (as NGC 346 lies in the real cloud)
+  c += mix(YOUNG, HII, 0.4) * 0.02 * gs2(r - vec2f(-0.2, 0.1), vec2f(0.045));
+  return c;
+}
 // detail 0 skips the noise (used by the impostor's bulge-only path and by low settings).
 // qn: where the noise is looked up (the volume march keeps it on unjittered shells, so cloud detail finer than a
 // step survives; everything smooth uses the jittered q)
@@ -83,7 +167,7 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   let rad = (1.0 - p.fb) / (12.566 * p.h * p.h) * exp(-r / p.h) * (1.0 - smoothstep(0.75, 1.65, r));
   let disc = rad * THIN / p.hz * exp(-az / p.hz);                       // the thin disc: arms, young stars, gas
   let thick = rad * (1.0 - THIN) / p.hzt * exp(-az / p.hzt);            // the thick disc: old stars, featureless
-  if (disc + thick < 1e-4 && bul < 1e-4) { return vec4f(0.0); }
+  if (disc + thick < 1e-4 && bul < 1e-4 && p.irr < 0.5) { return vec4f(0.0); }
   let th = atan2(q.y, q.x) * p.wind;
   var n1 = 0.5; var n2 = 0.5; var nf = 0.5; var nc = 0.5; var wob = 0.0;
   // real arms are not ruled spirals: a slow wander in phase bends, forks and breaks them (on a lattice turned
@@ -117,10 +201,16 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   }
   // (the thin disc only: sweeping the thick disc too stood a bright slab with upright sides on an edge-on galaxy)
   var col = OLD * (bul + thick) + discE * swept * mix(OLD * 0.95, YOUNG, fy);
-  col += HII * disc * smoothstep(0.62, 0.8, n2) * arm * inner * (p.armC + p.clump * 0.6) * 1.5 * detail;
-  if (p.bar > 0.0) {
-    let wy = mix(0.012, 0.0024, tidy);       // a loose, fat bar in an irregular
-    col += OLD * p.bar * (1.0 - p.fb) * mix(1.0, 4.0, tidy) * exp(-(xb.x * xb.x) / (0.6 * RBAR * RBAR) - (xb.y * xb.y) / wy - q.z * q.z / 0.003);
+  if (p.irr > 0.5) {
+    // (the light of an irregular is its own: see irrLight; z profile as the disc's, thin plus thick)
+    let zp = THIN / p.hz * exp(-az / p.hz) + (1.0 - THIN) / p.hzt * exp(-az / p.hzt);
+    col = irrLight(q.xy, p, nf, detail) * 0.5 * zp * (1.0 - smoothstep(0.75, 1.65, r));
+  } else {
+    col += HII * disc * smoothstep(0.62, 0.8, n2) * arm * inner * (p.armC + p.clump * 0.6) * 1.5 * detail;
+    if (p.bar > 0.0) {
+      let wy = mix(0.012, 0.0024, tidy);       // a loose, fat bar in an irregular
+      col += OLD * p.bar * (1.0 - p.fb) * mix(1.0, 4.0, tidy) * exp(-(xb.x * xb.x) / (0.6 * RBAR * RBAR) - (xb.y * xb.y) / wy - q.z * q.z / 0.003);
+    }
   }
   let cd = 0.5 + 0.5 * cos(ph + 0.85);
   // dust: a thin, patchy layer. Its mid-plane wanders and its density comes in clouds, so that seen edge-on (or from
@@ -130,7 +220,7 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   // two pixels of thresholded cloud is a row of blocky dashes, not a lane)
   let hd0 = p.hz * 0.32; let hd = max(hd0, foot * 3.0 * wide);
   let cloud = mix(1.0, mix(2.0, 5.0 * smoothstep(0.46, 0.64, nf * 0.45 + nc * 0.55), smoothstep(0.3, 0.85, hd0 / hd)), detail);
-  let dust = (1.0 - p.fb) * hd0 / hd * exp(-r / (p.h * 1.5) - zd / hd) * (0.2 + 2.4 * cd * cd * cd * cd * inner * p.armC + p.clump) * 1.9 * cloud * (1.0 - smoothstep(1.0, 1.5, r));
+  let dust = (1.0 - p.fb) * hd0 / hd * exp(-r / (p.h * 1.5) - zd / hd) * (0.2 + 2.4 * cd * cd * cd * cd * inner * p.armC + p.clump) * 1.9 * cloud * (1.0 - smoothstep(1.0, 1.5, r)) * select(1.0, 0.15, p.irr > 0.5);
   return vec4f(col, dust);
 }
 `;
@@ -369,7 +459,7 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     let rd = vec3f(dot(d, v.ax), dot(d, v.ay), dot(d, v.n));
     // discs: only the slab around the mid-plane (and the central bulge) holds anything worth sampling
     if (P.fb < 0.999) {
-      let zs = max(max(P.hz * 7.0, P.hzt * 2.8), P.rb * 2.2 * P.qz * step(0.01, P.fb) + 0.02);
+      let zs = max(max(select(P.hz * 7.0, P.hz * 3.2, P.irr > 0.5), P.hzt * 2.8), P.rb * 2.2 * P.qz * step(0.01, P.fb) + 0.02);
       if (abs(rd.z) > 1e-5) {
         let ta = (-zs - ro.z) / rd.z; let tb = (zs - ro.z) / rd.z;
         t0 = max(t0, min(ta, tb)); t1 = min(t1, max(ta, tb));
