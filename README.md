@@ -131,6 +131,10 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 - **Faint host stars** missing from the star catalogue (TRAPPIST-1 is one) have their planets drawn around an empty spot. Planets with no measured size get an orbit but no sphere; those with neither a distance from their star nor a period are listed on the card but not drawn.
 - **Earth image**: 5400 x 2700, larger than ideal; phones decode it at 2048 x 1024.
 
+### Galaxy shapes
+
+- **Irregular galaxies** (Hubble type Irr) have no nucleus: each is drawn as a lopsided, clumpy body (sometimes with a loose bar and a few star-forming knots) placed from the galaxy's own name, so it differs from its neighbours and holds still. Only the two Magellanic Clouds are shaped by hand after the real ones: the Large has an off-centre bar, one ragged arm and 30 Doradus beyond the bar's eastern end; the Small is a bent wedge, brighter at one end. Their orientation on the sky is not the real position angle, and the clumps are schematic, not the real clusters.
+
 ### Catalogue quirks
 
 - **Names** are the first common name OpenNGC gives, so M 11 is "Amas de l'Ecu de Sobieski" and the Tarantula is "30 Dor Cluster". Search by Messier or NGC number always works.
