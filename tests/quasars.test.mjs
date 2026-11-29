@@ -42,3 +42,18 @@ test('the baked quasars are the DR16Q catalogue, credited and public domain', ()
   assert.ok(m.sources.some((s) => s.sha256 === QUASAR_SOURCES.dr16q.sha256 && /Lyke/.test(s.credit)), 'credited in the manifest');
   assert.equal(m.stats.quasars.count, n);
 });
+
+test('a table whose rows arrive in a different order still gives the same file and checksum', async () => {
+  const { fetchSource, sha256File } = await import('../pipeline/lib.mjs');
+  const { mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  mkdirSync('.cache', { recursive: true });
+  const head = 'RAJ2000\tDEJ2000\tz\ndeg\tdeg\t\n---\t---\t---\n', rows = ['350.8\t+09.1\t2.7', '001.2\t-00.2\t0.9', '120.5\t+05.9\t2.0'];
+  const sums = [];
+  for (const order of [[0, 1, 2], [2, 0, 1]]) {
+    writeFileSync('.cache/_order_test.tsv', head + order.map((i) => rows[i]).join('\n') + '\n');
+    const f = await fetchSource({ file: '_order_test.tsv', table: true, sortRows: true, url: 'unused' });
+    sums.push(await sha256File(f));
+  }
+  rmSync('.cache/_order_test.tsv');
+  assert.equal(sums[0], sums[1]);
+});
