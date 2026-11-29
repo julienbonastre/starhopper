@@ -1,6 +1,7 @@
 // Input and the flight model. Speed is exponential and context-aware: the base speed follows the distance to the
 // nearest thing, so you ease in near a star and open up in the voids; the throttle multiplies it.
 import { cam, rotateLocal, lookQuat, slerp, basis } from './camera.js';
+import { EDGE } from './cosmo.js';
 
 export const flight = {
   throttle: 0,                 // log10 multiplier, mouse wheel / + -
@@ -19,7 +20,7 @@ export const flight = {
   wheel: false,                // the throttle is being set by scrolling (a desktop): it stays where it is put
   cruise: false,               // the strip stays where it is let go (the Hold button), so the flight carries on hands-free
 };
-const keys = new Set(), EDGE = 1.5e9;   // parsecs
+const keys = new Set();   // EDGE: the microwave background, 13.9 billion parsecs out (45 billion light years)
 let lookX = 0, lookY = 0, touchX = 0, touchY = 0, touchFwd = 0;
 const go = { on: false, slow: false, t: 0, dur: 7, from: new Float64Array(3), to: new Float64Array(3), stop: 0, q0: new Float64Array(4), q1: new Float64Array(4), d0: 1 };
 const _q = new Float64Array(4);

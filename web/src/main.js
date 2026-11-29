@@ -18,6 +18,7 @@ import { setSound, setVolume, setEngine, updateSound, level } from './audio.js';
 import { PLANETS, orbitPoints, jdNow } from './solar.js';
 import { retarget } from './flight.js';
 import { facts, wiki } from './info.js';
+import { redshiftAt, lookback, distanceAt, EDGE, Z_FIRST } from './cosmo.js';
 
 const body = document.body, canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -116,6 +117,7 @@ async function main() {
   labels.occluder(bodies.hides);
   place(0, bodies.night());
   // the picture comes first: figures and names are off until asked for
+  const exoPlanets = new Map(); let exoMethods = [];      // a host's search row -> its planets; how each was found
   const show = { lines: false, names: false, proc: true, sound: true, exo: false, trails: true, capture: false };
   const labelLimit = { star: 0, con: 0, body: 0, deep: 0, galaxy: 0, target: 99 };
   const kindGain = { star: 1, con: 1, body: 1, deep: 1, galaxy: 1, target: 1 };
@@ -320,7 +322,7 @@ async function main() {
   const infoEl = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
   function showFacts(r) {
     const cd = Math.hypot(r[2] - cam.p[0], r[3] - cam.p[1], r[4] - cam.p[2]), ed = Math.hypot(r[2] - bodies.pos(3, 0), r[3] - bodies.pos(3, 1), r[4] - bodies.pos(3, 2));
-    const f = facts(r, cd, ed);
+    const f = facts(r, cd, ed, exoPlanets.get(r), exoMethods);
     $('inff').replaceChildren(...f.facts.flatMap(([k, v]) => [infoEl('dt', k), infoEl('dd', v)]));
     $('infl').textContent = f.line; $('infl').hidden = !f.line;
     infoAt = performance.now();
@@ -409,13 +411,13 @@ async function main() {
     if (ly < 1000) return ly.toFixed(ly < 10 ? 2 : 1) + ' ly';
     if (ly < 1e6) return (ly / 1e3).toFixed(ly < 1e4 ? 2 : 1) + ' kly';
     if (ly < 1e9) return (ly / 1e6).toFixed(ly < 1e7 ? 2 : 1) + ' Mly';
-    return (ly / 1e9).toFixed(2) + ' Gly';
+    return (ly / 1e9).toFixed(ly < 1e10 ? 2 : 1) + ' Gly';
   };
   const fmtSpeed = (v) => {
     const c = v / C_PC_S;
-    const cs = c < 0.01 ? (c * 299792.458).toFixed(0) + ' km/s' : c < 100 ? c.toFixed(2) + ' c' : c < 1e6 ? c.toFixed(0) + ' c' : c.toExponential(2).replace('e+', '×10^') + ' c';
+    const cs = c < 0.01 ? (c * 299792.458).toFixed(0) + ' km/s' : c < 100 ? c.toFixed(2) + ' c' : c < 1e6 ? c.toFixed(0) + ' c' : '';      // past a million times light, only the light years per second mean anything
     const ly = v * PC_LY;
-    return cs + (ly >= 0.01 ? '  ·  ' + (ly < 1000 ? ly.toFixed(ly < 10 ? 2 : 0) + ' ly/s' : ly < 1e6 ? (ly / 1e3).toFixed(1) + ' kly/s' : (ly / 1e6).toFixed(1) + ' Mly/s') : '');
+    return cs + (ly >= 0.01 ? (cs ? '  ·  ' : '') + (ly < 1000 ? ly.toFixed(ly < 10 ? 2 : 0) + ' ly/s' : ly < 1e6 ? (ly / 1e3).toFixed(1) + ' kly/s' : ly < 1e9 ? (ly / 1e6).toFixed(1) + ' Mly/s' : (ly / 1e9).toFixed(2) + ' Gly/s') : '');
   };
 
   // Everything the first frame does not need: names, constellation figures, nebulae and clusters, exoplanet hosts.
@@ -438,7 +440,8 @@ async function main() {
     for (let i = 0; i < deep.count; i++) if (deep.labelled(i)) labels.add(deep.name(i), 'deep', deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.absmag(i) + 2, Infinity, deep.radius(i) * 1.2, 0, deep.radius(i));
     for (let i = 0; i < deep.count; i++) index.push([deep.name(i).toLowerCase(), deep.name(i), deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.radius(i) * 2.6, deep.absmag(i), 3, deep.radius(i)]);
     // (a few hosts are filed under another name than their planets carry, Kepler-90 under KOI-351: both are searchable)
-    for (const h of exo.hosts) for (const n of [h[0], ...(h[5] ? h[5].split(',') : [])]) index.push([n.trim().toLowerCase(), n.trim() + (h[4] > 1 ? ', ' + h[4] + ' planets' : ', 1 planet'), h[1], h[2], h[3], 0.0004, 30, 0, 0]);
+    exoMethods = exo.methods || [];
+    exo.hosts.forEach((h, k) => { for (const n of [h[0], ...(h[5] ? h[5].split(',') : [])]) { const row = [n.trim().toLowerCase(), n.trim() + (h[4] > 1 ? ', ' + h[4] + ' planets' : ', 1 planet'), h[1], h[2], h[3], 0.0004, 30, 0, 0]; index.push(row); if (exo.planets) exoPlanets.set(row, exo.planets[k]); } });
     // "Inside the Orion nebula" goes where the catalogue puts it: a little in from the near edge, looking through the heart
     { const i = deep.find('Great Orion Nebula'); if (i >= 0) { const c = [deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2)], n = Math.hypot(...c), k = 1 - deep.radius(i) * 0.55 / n; place(3, { p: [c[0] * k, c[1] * k, c[2] * k], at: c, up: [0, 0, 1] }); } }
   });
@@ -668,8 +671,11 @@ async function main() {
       $('hs').textContent = fmtSpeed(flight.speed);
       $('hd').textContent = fmtDist(Math.hypot(cam.p[0] - bodies.pos(3, 0), cam.p[1] - bodies.pos(3, 1), cam.p[2] - bodies.pos(3, 2)) - (bn.id === 3 ? bodies.radius(3) : 0));
       const fromMW = gal.near.id === 0 ? 0 : Math.hypot(cam.p[0] - gal.pos(0, 0), cam.p[1] - gal.pos(0, 1), cam.p[2] - gal.pos(0, 2));
-      $('scale').textContent = fromSol < 0.01 ? 'Solar System' : fromSol < 1500 ? 'Stellar neighbourhood' : fromMW < 60000 ? 'Milky Way' : fromMW < 1.6e6 ? 'Local Group' : 'Cosmic web';
-      $('hn').textContent = bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
+      $('scale').textContent = fromSol < 0.01 ? 'Solar System' : fromSol < 1500 ? 'Stellar neighbourhood' : fromMW < 60000 ? 'Milky Way' : fromMW < 1.6e6 ? 'Local Group' : fromSol < 3e8 ? 'Cosmic web' : fromSol < distanceAt(Z_FIRST) ? 'Deep universe' : fromSol < EDGE * 0.995 ? 'Before the first galaxies' : 'Edge of the observable universe';
+      // far enough out that distance is also time: the redshift of this place as seen from the Earth, and how long
+      // ago the light we see from here set out (the map puts things where they are now)
+      const zHere = fromSol > 1e8 ? redshiftAt(fromSol) : 0;
+      $('hn').textContent = bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : zHere > 0 ? 'redshift ' + (zHere < 10 ? zHere.toFixed(2) : zHere.toFixed(0)) + '  \u00b7  seen as it was ' + lookback(zHere).toFixed(lookback(zHere) < 10 ? 2 : 1) + ' billion years ago' : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
       if (show.sound) updateSound(Math.max(0, Math.min(1, flight.speed / Math.max(flight.context, 1e-12) / 6)), fromSol < 0.01 ? 0 : fromSol < 1500 ? 1 : fromMW < 60000 ? 2 : fromMW < 1.6e6 ? 3 : 4, Math.max(0, Math.min(1, 1 - Math.log10(Math.max(stars.near.dist, 1e-6) / 1e-4) / 4)));
       if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; }
       if (showPerf) { const s = stars.stats(), g2 = galPts.stats(); $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\n${W}x${H}  scale ${resScale.toFixed(2)}\n${s.drawn.toLocaleString()} stars in ${s.tiles} tiles\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.drawn.toLocaleString()} galaxies`; }

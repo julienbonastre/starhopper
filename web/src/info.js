@@ -22,9 +22,21 @@ const BODY = {
   Moon: ['Moon of the Earth', 0.2727, 655.7, '27.3 days around the Earth', '', 'It always keeps the same face to the Earth. Twelve people walked on it between 1969 and 1972.'],
 };
 const KIND = ['Star', 'Galaxy', '', 'Nebula or star cluster'];
+// one planet in a few words: what size of world, how big, how long its year, how far from its star, when found
+const sizeClass = (r) => (r < 1.6 ? 'rocky size' : r < 4 ? 'between Earth and Neptune' : r < 8 ? 'Neptune size' : 'giant');
+export function planetLine(p, methods) {
+  const [, per, axis, rad, mass, , year, m] = p, out = [];
+  if (rad !== null) out.push(sig(rad) + ' × the Earth across (' + sizeClass(rad) + ')'); else if (mass !== null) out.push(sig(mass) + ' Earth masses');
+  if (per !== null) out.push('year of ' + (per < 2 ? sig(per * 24) + ' hours' : per < 1000 ? sig(per) + ' days' : sig(per / 365.25) + ' years'));
+  if (axis !== null) out.push(sig(axis) + ' AU from its star');
+  out.push('found ' + year + (methods && methods[m] ? ' (' + methods[m].toLowerCase() + ')' : ''));
+  return out.join(', ');
+}
 
 // row: [key, name, x, y, z, stop, absmag, kind, radius] (parsecs; the Sun is the origin)
-export function facts(row, camDist, earthDist) {
+// planets: for a star with known planets, their rows from the exoplanet archive ([name, period (days), axis (AU),
+// radius and mass (Earths), eccentricity, year announced, method]) and the list of method names
+export function facts(row, camDist, earthDist, planets, methods) {
   const [, name, x, y, z, , absmag, kind, radius] = row, out = [], fromSun = Math.hypot(x, y, z);
   const b = kind === 2 ? BODY[name] : null;
   out.push(['What', b ? b[0] : /planets?$/.test(name) ? 'Star with known planets' : KIND[kind]]);
@@ -48,6 +60,10 @@ export function facts(row, camDist, earthDist) {
     }
     const pl = /, (\d+) planets?$/.exec(name);
     if (pl) out.push(['Known planets', pl[1]]);
+    if (planets) {
+      for (const p of planets) out.push([p[0], planetLine(p, methods)]);
+      return { facts: out, line: 'Almost no planet of another star has been seen directly: most are known from their star dimming as they pass in front, or wobbling as they pull. Sizes and orbits are from the NASA Exoplanet Archive.' };
+    }
   } else {
     if (radius > 0) out.push(['Size', dist(radius * 2) + ' across']);
     if (kind === 1 && absmag > -30 && absmag < 0) out.push(['Light', suns(absmag)]);
