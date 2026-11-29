@@ -47,7 +47,7 @@ Procedural, and hidden by `P`:
 
 - The shapes of galaxies (spiral, elliptical or irregular from the catalogued type, size and tilt) and of nebulae.
 - The Milky Way's diffuse light and dust, and individual "fill" stars where the catalogue is incomplete. From inside a galaxy, or close to one, about a third of that diffuse light is drawn as star grain: faint dots fixed on the sky, standing for stars too faint to list. None of them is a catalogued star.
-- Galaxies beyond the survey limit and behind the plane of the Milky Way: a statistical continuation of the web.
+- Galaxies beyond the survey limit and behind the plane of the Milky Way: a statistical continuation of the web, all the way out. Looking far is looking back, so they thin out with distance (about a sixth as many at redshift 4, a fiftieth at 8, bluer as they go) and stop at the first galaxies, 33 billion light years away. From there to the wall the map is dark.
 - The glow of the cosmic web: the survey's galaxies counted into a 128-cell density grid (4 Mpc cells, corrected for the survey thinning with distance) and drawn as faint light, megaparsecs from any galaxy.
 - The Earth's clouds (the Blue Marble is a cloud-free mosaic), Saturn's ring detail, and fine grain on the Moon and rocky planets closer than their maps resolve.
 
@@ -103,6 +103,7 @@ Sizes:
 - **M32** sits 280 kpc from Andromeda because the Local Volume catalogue lists it at 0.49 Mpc.
 - **Live-database snapshots**: the NASA Exoplanet Archive and SIMBAD have no versioned releases, so the exact query results (SIMBAD fetched on 2026-11-27, the exoplanet table on 2026-11-29) are kept in `pipeline/snapshots` (1.1 MB) and checked against their checksums like every other source. The build does not query either database; `pipeline/lib.mjs` says how to refresh them.
 - **Nebula distances by association**: about 100 of the 1,198 nebulae have no measured distance of their own and take that of the cluster inside them or the nearest molecular cloud sightline. Some are wrong (the Pencil Nebula lands at 1,962 pc; it is about 250 pc). They are not flagged in the app.
+- **The deep universe**: the map ends at the cosmic microwave background, 45.2 billion light years away (redshift 1089 in the Planck 2018 cosmology). It plots everything where it is now; past 330 million light years the panel also gives the redshift of the place you are in, as seen from the Earth, and how long ago the light we see from there set out. Nothing measured is drawn beyond the survey (870 million light years): the rest is the fill above, and no microwave background is drawn yet.
 - **Nebulae in other galaxies**: the catalogue gives each only its host's distance, so on their own they would all sit on a shell around the Earth and float off the host's disc when seen from the side. Each is moved along our line of sight onto the host's disc plane (which keeps its place in our sky). That depth is an assumption, not a measurement.
 - **Names** are the first common name OpenNGC gives, so M 11 is "Amas de l'Ecu de Sobieski" and the Tarantula is "30 Dor Cluster"; search by Messier or NGC number always works.
 - **Earth image**: 5400 x 2700, larger than "modest"; no smaller Blue Marble is still served at a fixed address. Phones decode it at 2048 x 1024.
