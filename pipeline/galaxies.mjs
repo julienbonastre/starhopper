@@ -14,7 +14,7 @@ import { collapseFingers } from './fingers.mjs';
 
 export const GHALF = 2 ** 29;                 // parsecs (about 537 Mpc)
 export const GSTEP = (2 * GHALF) / 2 ** 31;   // 0.5 pc per grid unit
-export const WEB_N = 128, WEB_HALF = 272e6;   // the density grid: cells of 4.25 Mpc
+export const WEB_N = 256, WEB_HALF = 272e6;   // the density grid: cells of 2.1 Mpc, finer than a filament is wide
 const H0 = 70;                                // km/s/Mpc, only for galaxies with no better distance
 // The Milky Way as seen from outside. Centre: Sgr A* (GRAVITY 2019: 8178 pc). Pole: IAU north galactic pole.
 // Size and luminosity: D25 = 26.8 kpc (Goodwin et al. 1998), M_B = -20.3; type SBbc.
@@ -181,12 +181,22 @@ export async function bakeGalaxies(opts) {
       grid[(cz * W + cy) * W + cx] += wgt * (c & 1 ? tx : 1 - tx) * ((c >> 1) & 1 ? ty : 1 - ty) * (c >> 2 ? tz : 1 - tz);
     }
   }
-  // two passes of a 1-2-1 blur along each axis: a Gaussian of about one cell
-  for (let pass = 0; pass < 2; pass++) for (const st of [1, W, W * W]) {
-    const out = new Float32Array(grid.length);
-    for (let i = 0; i < grid.length; i++) out[i] = 0.5 * grid[i] + 0.25 * ((i - st >= 0 ? grid[i - st] : 0) + (i + st < grid.length ? grid[i + st] : 0));
-    grid = out;
-  }
+  // smoothing that adapts to the catalogue: where galaxies are dense (clusters, filaments) the field is blurred by only
+  // about one cell, so the strands stay thin; where they are sparse the counts are shot noise and are blurred by about
+  // three, which fills them in without inventing structure (an empty region stays empty at any blur).
+  const blur = (g0, passes) => {
+    let g1 = g0;
+    for (let pass = 0; pass < passes; pass++) for (const st of [1, W, W * W]) {
+      const out = new Float32Array(g1.length);
+      for (let i = 0; i < g1.length; i++) out[i] = 0.5 * g1[i] + 0.25 * ((i - st >= 0 ? g1[i - st] : 0) + (i + st < g1.length ? g1[i + st] : 0));
+      g1 = out;
+    }
+    return g1;
+  };
+  const fine = blur(grid, 2), coarse = blur(fine, 16);
+  const cs = Float32Array.from(coarse).sort(), ref2 = cs[Math.floor(cs.length * 0.97)];
+  grid = new Float32Array(grid.length);
+  for (let i = 0; i < grid.length; i++) { const t = Math.min(1, Math.max(0, (coarse[i] / ref2 - 0.15) / 0.85)), w = t * t * (3 - 2 * t); grid[i] = coarse[i] + (fine[i] - coarse[i]) * w; }
   const sorted = Float32Array.from(grid).sort(), top = sorted[Math.floor(sorted.length * 0.9995)];
   const web = new Uint8Array(grid.length);
   for (let i = 0; i < grid.length; i++) web[i] = Math.round(255 * Math.sqrt(Math.min(1, grid[i] / top)));

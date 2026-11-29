@@ -8,10 +8,14 @@ import { cam } from './camera.js';
 
 const SHADER = /*wgsl*/`
 ${GLOBALS}
-struct Web { cam: vec3f, gain: f32 }
+struct Web { cam: vec3f, gain: f32, floor: f32 }
 @group(0) @binding(1) var<uniform> W: Web;
 @group(0) @binding(2) var tex: texture_3d<f32>;
 @group(0) @binding(3) var smp: sampler;
+@group(0) @binding(4) var blocks: texture_3d<f32>;
+const COARSE = 32;
+const BLOCK = 0.0625;   // 2 / COARSE, in grid units
+const STEP = 0.011;     // a cell and a half
 struct VO { @builtin(position) pos: vec4f, @location(0) ndc: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
   var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -27,18 +31,29 @@ const WARM = vec3f(1.0, 0.80, 0.58);      // cluster cores: old, red ones
   if (disc <= 0.0) { return vec4f(0.0); }
   let sq = sqrt(disc); let t0 = max(-b - sq, 0.0); let t1 = min(-b + sq, t0 + 1.6);
   if (t1 <= t0) { return vec4f(0.0); }
-  const N = 28.0;
-  let dt = (t1 - t0) / N; let jit = hash(i.pos.xy);
+  // fine steps of about a cell and a half where there is something, and whole coarse blocks skipped where the
+  // dilated block maximum says there is not (voids and the space outside the survey cost almost nothing)
+  let jit = hash(i.pos.xy);
   var acc = vec3f(0.0);
-  for (var s = 0.0; s < N; s += 1.0) {
-    let t = t0 + (s + jit) * dt;
-    let vr = textureSampleLevel(tex, smp, (W.cam + d * t) * 0.5 + 0.5, 0.0).r;
-    let v = min(vr, 0.5);        // cluster cores would otherwise be fog banks      // square root of the density
-    let v2 = v * v;
+  var t = t0 + jit * STEP;
+  var it = 0;
+  let tEnd = min(t1, t0 + 0.9);
+  loop {
+    if (t >= tEnd || it >= 64) { break; }
+    it++;
+    let p = (W.cam + d * t) * 0.5 + 0.5;
+    let cc = clamp(vec3i(p * f32(COARSE)), vec3i(0), vec3i(COARSE - 1));
+    if (textureLoad(blocks, cc, 0).r < sqrt(W.floor)) { t += BLOCK; continue; }
+    let ds = STEP * (1.0 + 1.2 * t);
+    let vr = textureSampleLevel(tex, smp, p, 0.0).r;
+    // the grid holds the square root of the density, so square it back and cut the haze off: a void must go black
+    let dn = vr * vr;
+    let e2 = min(max(dn - W.floor, 0.0), 0.5);
     // what is near counts for more, so the strands in front stand clear of the haze of everything behind them
-    acc += mix(COOL, WARM, smoothstep(0.25, 0.8, v)) * (v2 * v * 1.6 + v2 * v2 * 1.2) * exp(-(t - t0) * 1.8) * smoothstep(0.03, 0.22, t);
+    acc += mix(COOL, WARM, smoothstep(0.1, 0.5, dn)) * (e2 * e2 * 14.0 + e2 * e2 * e2 * 20.0) * exp(-(t - t0) * 1.8) * smoothstep(0.03, 0.22, t) * ds;
+    t += ds;
   }
-  return vec4f(acc * dt * W.gain * G.proc, 0.0);   // alpha 0: no starlight for the grain
+  return vec4f(acc * W.gain * G.proc, 0.0);   // alpha 0: no starlight for the grain
 }`;
 
 export async function initWeb(gpu, globalsBuf, base) {
@@ -49,19 +64,35 @@ export async function initWeb(gpu, globalsBuf, base) {
   const n = meta.n;
   const tex = device.createTexture({ size: [n, n, n], dimension: '3d', format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   queue.writeTexture({ texture: tex }, bytes, { bytesPerRow: n, rowsPerImage: n }, [n, n, n]);
+  // coarse occupancy: the maximum of each block of cells and its neighbours, so a block that reads empty is safe to skip
+  const C = 32, B = n / C, cmax = new Uint8Array(C * C * C), cdil = new Uint8Array(C * C * C);
+  for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) {
+    const row = (z * n + y) * n, ci = (((z / B) | 0) * C + ((y / B) | 0)) * C;
+    for (let x = 0; x < n; x++) { const v = bytes[row + x], k = ci + ((x / B) | 0); if (v > cmax[k]) cmax[k] = v; }
+  }
+  for (let z = 0; z < C; z++) for (let y = 0; y < C; y++) for (let x = 0; x < C; x++) {
+    let m = 0;
+    for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const X = x + i, Y = y + j, Z = z + k;
+      if (X >= 0 && Y >= 0 && Z >= 0 && X < C && Y < C && Z < C) m = Math.max(m, cmax[(Z * C + Y) * C + X]);
+    }
+    cdil[(z * C + y) * C + x] = m;
+  }
+  const blocks = device.createTexture({ size: [C, C, C], dimension: '3d', format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  queue.writeTexture({ texture: blocks }, cdil, { bytesPerRow: C, rowsPerImage: C }, [C, C, C]);
   const module = device.createShaderModule({ code: SHADER });
   const add = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } };
   const pipeline = device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format: HDR, blend: add }] } });
-  const data = new Float32Array(4), buf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const data = new Float32Array(8), buf = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const bind = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
     { binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: { buffer: buf } }, { binding: 2, resource: tex.createView() },
-    { binding: 3, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }] });
+    { binding: 3, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }, { binding: 4, resource: blocks.createView() }] });
   let gain = 0;
   // g: 0 inside a galaxy .. 1 in the voids
   function update(g) {
     gain = g;
     if (g <= 0.002) return;
-    data[0] = cam.p[0] / meta.half; data[1] = cam.p[1] / meta.half; data[2] = cam.p[2] / meta.half; data[3] = g * 0.75;
+    data[0] = cam.p[0] / meta.half; data[1] = cam.p[1] / meta.half; data[2] = cam.p[2] / meta.half; data[3] = g * 0.75; data[4] = 0.12;
     queue.writeBuffer(buf, 0, data);
   }
   return { update, on: () => gain > 0.002, draw(pass) { pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.draw(3); } };

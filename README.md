@@ -99,7 +99,7 @@ Every source, with its licence and credit, is listed in the app under "Data and 
 - The **shapes of galaxies** (spiral, barred, elliptical or irregular from the catalogued type, size and tilt) and of nebulae.
 - The **Milky Way's diffuse light and dust**, and individual "fill" stars where the catalogue is incomplete. From inside a galaxy's disc, part of that light is drawn as star grain: faint dots standing for stars too faint to list. None is a catalogued star.
 - **Galaxies beyond the survey** and behind the plane of the Milky Way: a statistical continuation of the web. They thin out with distance, since looking far is looking back, and stop at the first galaxies, 33 billion light years away. From there to the wall the map is dark.
-- The **glow of the cosmic web**: the survey's galaxies counted into a density grid and drawn as faint light.
+- The **glow of the cosmic web**: the survey's galaxies counted into a 256-cell density grid (2.1 Mpc cells; the count is smoothed less where galaxies are dense, so filaments stay thin, and more where they are sparse) and drawn as faint light only where the density clears a cut-off. It is a rendering of the catalogue's galaxies, nothing is added where there are none.
 - **Exoplanets as spheres**: the size, orbit radius and period are measured. Where each planet is on its orbit today, the tilt of the orbits and the three flat tints are made up: nobody has seen these worlds.
 - The Earth's clouds, Saturn's ring detail, and fine grain on the Moon and rocky planets closer than their maps resolve.
 
@@ -122,6 +122,7 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 
 - The map ends at the cosmic microwave background, 45.2 billion light years away (redshift 1089, Planck 2018 cosmology). Everything is plotted where it is now; past 330 million light years the panel also gives the redshift of where you are and how long ago the light we see from there set out.
 - Between the survey (870 million light years) and the wall nothing measured is drawn: only the procedural fill.
+- The glow of the cosmic web is only as good as the catalogue. It thins with distance and the pipeline's correction for that is a statistical guess, so far filaments are fainter and patchier than they are. Behind the plane of the Milky Way, dust hides the galaxies (the zone of avoidance): the dark band there in the glow is a gap in the survey, not an emptiness in the universe. The glow ends at the survey's edge, which is not the edge of the web.
 - The wall is the microwave background as seen from the Earth. Every place in the universe has its own, so flying up to ours is a convention of this map. It is kept dim and appears only from 20 billion light years out, once the galaxies have thinned to almost none. The flight stops at 94% of the way, where the picture still reads as a wall.
 
 ### Solar System and exoplanets
@@ -160,7 +161,7 @@ Download:
 
 - `index.html` is 157 kB (58 kB gzipped) and holds all the code.
 - Needed before the first frame: about 0.9 MB (the page, the star and galaxy indexes, the detailed galaxies and the first star tile).
-- Streamed afterwards as you fly: star tiles 42 MB in 1,797 files (the view from Earth uses about 14 MB), galaxy tiles 5.6 MB, names, nebulae and exoplanets 0.9 MB, the Earth image 2.3 MB, the Moon and planet maps 3.9 MB (each fetched on the way to its body), the microwave background 1.2 MB (fetched a few billion light years out), the galaxy density grid 0.8 MB.
+- Streamed afterwards as you fly: star tiles 42 MB in 1,797 files (the view from Earth uses about 14 MB), galaxy tiles 5.6 MB, names, nebulae and exoplanets 0.9 MB, the Earth image 2.3 MB, the Moon and planet maps 3.9 MB (each fetched on the way to its body), the microwave background 1.2 MB (fetched a few billion light years out), the galaxy density grid 4.5 MB.
 
 ## Running it yourself
 
