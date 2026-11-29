@@ -75,7 +75,7 @@ The pointer stays free for the clock, the target bar and the info card. The menu
 
 Search (matches as you type, forgiving a typo; Enter or the keyboard's Search key picks the top match, after which the box is cleared and the menu closes; the X clears it, a tap elsewhere or `Esc` puts the list away), the viewpoints, named save points kept in your browser, the detail level, sound sliders, the toggles above, and the data credits.
 
-Sound is on by default: a drone and wind that follow your speed, under music composed as it plays. It is synthesised in the browser; nothing is downloaded.
+Sound is on by default: a drone and wind that follow your speed, under music composed as it plays. It is synthesised in the browser; nothing is downloaded. The volume slider starts at half and is perceptual (each halving is about -9 dB); halfway the mix measures about -23 LUFS with peaks near -12 dBFS, and full volume peaks near -3 dBFS. The reverberation is a 2.5 s convolution, kept short to spare a phone's audio thread. If the sound clicks, `SH.audioStats()` in the console (or the `H` panel's last line) reports sample rate, latencies, parameter writes per second and any underruns; `SH.audioTest()` renders the mix offline and measures loudness and clicks.
 
 ## What is real and what is filled in
 
