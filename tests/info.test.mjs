@@ -21,3 +21,12 @@ test('Earth distance changes with the observer for stars and planets', () => {
   assert.equal(values(mars, 2 / 206264.806, 3 / 206264.806)['From here'], '2 AU');
   assert.equal(values(mars, 2 / 206264.806, 3 / 206264.806)['From the Earth'], '3 AU');
 });
+
+test('a star with known planets lists each with its size, year, orbit and discovery', () => {
+  const row = ['trappist-1', 'TRAPPIST-1, 7 planets', 10, 5, -1, 0.0004, 30, 0, 0];
+  const planets = [['TRAPPIST-1 b', 1.5108, 0.01154, 1.12, 1.37, 0.0062, 2016, 0], ['TRAPPIST-1 x', null, null, null, 300, null, 2020, 1]];
+  const f = facts(row, 1, 12.4, planets, ['Transit', 'Radial Velocity']), v = Object.fromEntries(f.facts);
+  assert.equal(v['TRAPPIST-1 b'], '1.12 × the Earth across (rocky size), year of 36.3 hours, 0.012 AU from its star, found 2016 (transit)');
+  assert.equal(v['TRAPPIST-1 x'], '300 Earth masses, found 2020 (radial velocity)');
+  assert.match(f.line, /NASA Exoplanet Archive/);
+});
