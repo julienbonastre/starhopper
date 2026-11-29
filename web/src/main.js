@@ -20,6 +20,7 @@ import { retarget } from './flight.js';
 import { facts, wiki } from './info.js';
 import { redshiftAt, lookback, distanceAt, EDGE, Z_FIRST } from './cosmo.js';
 import { initExo, orbitAU, orbitPlane, AU_PC, RE_PC, REACH } from './exo.js';
+import { initCmb } from './cmb.js';
 
 const body = document.body, canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -62,6 +63,7 @@ async function main() {
     initGalaxies(gpu, globalsBuf, base, quality)]);
   const post = initPost(gpu, quality);
   const beyond = initBeyond(gpu, globalsBuf, gal.noise, [28, 22, 16][LEVEL]);
+  const cmb = initCmb(gpu, globalsBuf, base);
   // nebulae, clusters and exoplanet hosts arrive after the first frame: until then these stand in for them
   let deep = { count: 0, near: { id: -1, edge: Infinity }, update() {}, draw() {}, hasBig: () => false }, markers = { count: 0, update() {}, draw() {} };
   // the planets are placed for today's date (?jd= pins it, for repeatable renders)
@@ -574,6 +576,7 @@ async function main() {
     galPts.update(galLimit);
     gal.update(W, H, pxScale, pointGain, starGain);
     beyond.update(pointGain);
+    cmb.update(dt);
     // the web's glow belongs to the largest scale only: megaparsecs from the nearest catalogued galaxy
     if (web) web.update(state.skip.web ? 0 : sm(2.5e6, 1.2e7, gn.id >= 0 ? gn.dist : 1e9));
     deep.update((1 / Math.tan(cam.fov / 2)) * (H / pxScale) * 0.5);
@@ -663,6 +666,7 @@ async function main() {
     const hadVol = !sk.vol && gal.drawVolumes(enc, timed ? tsBegin : undefined, sk.deep ? null : deep, web);
     const sceneDesc = post.sceneAttach(); sceneDesc.timestampWrites = timed && !hadVol ? tsBegin : undefined;
     const pass = enc.beginRenderPass(sceneDesc);
+    if (!sk.cmb) cmb.draw(pass);          // the wall at the edge of the map, behind everything
     if (!sk.gal) gal.draw(pass, hadVol, sk);
     if (!sk.deep) deep.draw(pass);
     if (!sk.galPts) galPts.draw(pass, pointGain);
@@ -717,7 +721,7 @@ async function main() {
       $('hs').textContent = fmtSpeed(flight.speed);
       $('hd').textContent = fmtDist(Math.hypot(cam.p[0] - bodies.pos(3, 0), cam.p[1] - bodies.pos(3, 1), cam.p[2] - bodies.pos(3, 2)) - (bn.id === 3 ? bodies.radius(3) : 0));
       const fromMW = gal.near.id === 0 ? 0 : Math.hypot(cam.p[0] - gal.pos(0, 0), cam.p[1] - gal.pos(0, 1), cam.p[2] - gal.pos(0, 2));
-      $('scale').textContent = fromSol < 0.01 ? 'Solar System' : fromSol < 1500 ? 'Stellar neighbourhood' : fromMW < 60000 ? 'Milky Way' : fromMW < 1.6e6 ? 'Local Group' : fromSol < 3e8 ? 'Cosmic web' : fromSol < distanceAt(Z_FIRST) ? 'Deep universe' : fromSol < EDGE * 0.995 ? 'Before the first galaxies' : 'Edge of the observable universe';
+      $('scale').textContent = fromSol < 0.01 ? 'Solar System' : fromSol < 1500 ? 'Stellar neighbourhood' : fromMW < 60000 ? 'Milky Way' : fromMW < 1.6e6 ? 'Local Group' : fromSol < 3e8 ? 'Cosmic web' : fromSol < distanceAt(Z_FIRST) ? 'Deep universe' : fromSol < EDGE * 0.9 ? 'Before the first galaxies' : 'Edge of the observable universe';
       // far enough out that distance is also time: the redshift of this place as seen from the Earth, and how long
       // ago the light we see from here set out (the map puts things where they are now)
       const zHere = fromSol > 1e8 ? redshiftAt(fromSol) : 0;

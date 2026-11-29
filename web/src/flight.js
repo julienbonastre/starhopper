@@ -2,6 +2,7 @@
 // nearest thing, so you ease in near a star and open up in the voids; the throttle multiplies it.
 import { cam, rotateLocal, lookQuat, slerp, basis } from './camera.js';
 import { EDGE } from './cosmo.js';
+export const WALL = 0.94;
 
 export const flight = {
   throttle: 0,                 // log10 multiplier, mouse wheel / + -
@@ -202,6 +203,7 @@ export function updateFlight(dt) {
   }
   // the map ends: nothing is catalogued or modelled past a few gigaparsecs, so the flight stops there
   const far = Math.hypot(cam.p[0], cam.p[1], cam.p[2]);
-  if (far > EDGE) for (let a = 0; a < 3; a++) { cam.p[a] *= EDGE / far; flight.vel[a] = 0; }
+  // (a little short of the wall itself: pressed against it, one blurred patch of the picture would fill the view)
+  if (far > EDGE * WALL) for (let a = 0; a < 3; a++) { cam.p[a] *= EDGE * WALL / far; flight.vel[a] = 0; }
   flight.speed = Math.hypot(flight.vel[0], flight.vel[1], flight.vel[2]);
 }
