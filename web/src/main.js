@@ -772,12 +772,12 @@ async function main() {
   // fly to a viewpoint and arrive looking the way it looks
   const poseQ = new Float64Array(4);
   const flyPose = (i, secs) => { freshNight(); going = null; const p = POSES[i]; lookQuat(poseQ, p.at[0] - p.p[0], p.at[1] - p.p[1], p.at[2] - p.p[2], p.up[0], p.up[1], p.up[2]); flyTo(p.p[0], p.p[1], p.p[2], 0, secs, poseQ); };
-  const runBench = async (secs = 11) => {
+  const runBench = async (secs = 11, only = '') => {
     const stat = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? { avg: +(s.reduce((x, y) => x + y, 0) / s.length).toFixed(2), p99: +s[Math.floor(s.length * 0.99)].toFixed(2), max: +s[s.length - 1].toFixed(2), n: s.length } : null; };
     setPose(0); state.snap = 1; await new Promise((r) => setTimeout(r, 1500));
     bench = { frame: [], gpu: [], at: [] };
     const legs = [];
-    for (let i = 1; i <= POSES.length; i++) { const p = POSES[i % POSES.length], g0 = bench.gpu.length, t0 = performance.now(); flyPose(i % POSES.length, secs); await new Promise((r) => setTimeout(r, secs * 1000 + 300)); const g = bench.gpu.slice(g0); legs.push({ to: p.name, avg: +(g.reduce((x, y) => x + y, 0) / Math.max(1, g.length)).toFixed(2), max: +Math.max(0, ...g).toFixed(2), maxAt: +((bench.at[g0 + g.indexOf(Math.max(0, ...g))] - t0) / 1000).toFixed(2), over: g.filter((x) => x > 8.3).length }); }
+    for (let i = 1; i <= POSES.length; i++) { const p = POSES[i % POSES.length]; if (only && !p.name.includes(only)) { if (POSES[(i + 1) % POSES.length].name.includes(only)) { setPose(i % POSES.length); state.snap = 1; await new Promise((r) => setTimeout(r, 1500)); } continue; } const g0 = bench.gpu.length, t0 = performance.now(); flyPose(i % POSES.length, secs); await new Promise((r) => setTimeout(r, secs * 1000 + 300)); const g = bench.gpu.slice(g0); legs.push({ to: p.name, avg: +(g.reduce((x, y) => x + y, 0) / Math.max(1, g.length)).toFixed(2), max: +Math.max(0, ...g).toFixed(2), maxAt: +((bench.at[g0 + g.indexOf(Math.max(0, ...g))] - t0) / 1000).toFixed(2), over: g.filter((x) => x > 8.3).length }); }
     const b = bench; bench = null;
     const budget = period * 1000;
     return { frameMs: stat(b.frame), gpuMs: stat(b.gpu), late: b.frame.filter((x) => x > budget * 1.6).length, gpuOver: b.gpu.filter((x) => x > 8.3).length, legs, size: [W, H], scale: resScale, level: LEVEL, mem: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
