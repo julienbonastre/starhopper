@@ -7,8 +7,8 @@ export const GLOW_CAP = 2.2;      // largest far-glow sigma, in pixels (a bright
 export const SIGMA_MIN = 0.5;     // the crisp limb: the smallest edge softness
 export const SLOPE = 0.3;         // edge softness lost per pixel of disc growth; REACH * SLOPE must stay below 1
 export const REACH = 3.3;         // where the glow's skirt is counted as ending, in sigmas
-export const FADE0 = 1.5, FADE1 = 6.0;   // inside the limb, the disc takes over from the glow between these radii (pixels)
-export const END0 = 3.5, END1 = 9.0;     // the glow's skirt outside the limb is gone between these (it has sharpened to the limb by then)
+export const FADE0 = 0.6, FADE1 = 3.5;   // inside the limb, the disc takes over from the glow between these radii (pixels)
+export const END0 = 3.0, END1 = 6.0;     // the glow's skirt outside the limb is gone between these (it has sharpened to the limb by then)
 // All the thresholds are in CSS pixels, so the hand-over looks the same at any render scale: the shader divides a
 // radius in render pixels by pxScale (render pixels per CSS pixel) before using them, and multiplies sizes back.
 // far-glow sigma (render px) from the point's flux e (in the star shader's units, per render pixel squared)
@@ -17,3 +17,8 @@ export function farSigma(e, pxScale) { return Math.min(Math.max(0.62 * pxScale, 
 export function edgeSigma(r, sigma0, pxScale = 1) { return pxScale * Math.max(SIGMA_MIN, sigma0 / pxScale - SLOPE * r / pxScale); }
 // the drawn outer radius (render px): never less than the disc, never smaller than at any smaller r
 export function drawnRadius(r, sigma0, pxScale = 1) { return r + REACH * edgeSigma(r, sigma0, pxScale); }
+// The glow's colour and brightness converge on the disc's own as the disc resolves, then the glow is gone.
+export const NEAR0 = 0.5, NEAR1 = 3.5;   // far-glow brightness gives way to the disc's mean surface brightness between these (CSS px)
+const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// peak brightness of the glow at true radius q (CSS px); near is the disc's mean surface brightness, never above far
+export function peakBrightness(q, far, near) { return (far + (Math.min(near, far) - far) * ss(NEAR0, NEAR1, q)) * (1 - ss(END0, END1, q)); }

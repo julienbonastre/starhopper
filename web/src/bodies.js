@@ -5,7 +5,7 @@
 // the CPU, so the shader's arithmetic stays exact from low orbit out to the edge of the system.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam, PC_AU } from './camera.js';
-import { GLOW_CAP, SIGMA_MIN, SLOPE, REACH, FADE0, FADE1, END0, END1 } from './planet-lod.js';
+import { GLOW_CAP, SIGMA_MIN, SLOPE, REACH, FADE0, FADE1, END0, END1, NEAR0, NEAR1 } from './planet-lod.js';
 import { SUN, PLANETS, MOON, planetPos, moonPos, bodyFrame } from './solar.js';
 
 const KM_PC = 1 / 3.0856775814913673e13;
@@ -51,10 +51,10 @@ struct VO {
   let sigma = G.pxScale * max(${SIGMA_MIN}, sg0 / G.pxScale - ${SLOPE} * q);
   let w = smoothstep(${FADE0}, ${FADE1}, q);
   // the glow keeps the brightness it had far away, so that its visible edge does not retreat as its soft skirt narrows
-  let peak = min(e / (6.2831853 * sg0 * sg0), 2.6) * (1.0 - smoothstep(${END0}, ${END1}, q));
+  let peak = min(e / (6.2831853 * sg0 * sg0), 2.6);
   let p = project(c.xyz);
   o.c = c; o.col = vec4f(col.rgb, rpx); o.sun = sun; o.ring = ring; o.psf = vec4f(peak, sigma, ex.y, w); o.mapped = ex.z;
-  if ((peak < 0.0035 && w <= 0.0) || (p.z > 1.0 && sinA < 0.2)) { o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
+  if ((peak * (1.0 - smoothstep(${END0}, ${END1}, q)) < 0.0035 && w <= 0.0) || (p.z > 1.0 && sinA < 0.2)) { o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
   if (sinA > 0.2) { o.pos = vec4f(corner, 0.5, 1.0); o.uv = corner * G.viewport; return o; }   // looming: cover the view
   // room for the limb glow or rings, and for the stretch of a sphere's outline toward the edge of a wide view
   let half = max(rpx + sigma * ${REACH + 0.5} + 1.0, select(0.0, rpx * max(1.7, ex.y * 1.25) + 2.0, w > 0.0));
@@ -96,17 +96,14 @@ fn ringProf(r: f32, fw: f32) -> vec4f {
     // a ball of the disc's radius with a soft skirt (sigma); at radius 0 it is the plain Gaussian point
     let rho = length(i.uv); let rr0 = i.col.a;
     let skirt = max(rho - rr0, 0.0) / i.psf.y;
-    var gm = 1.0;
-    if (rr0 > 0.7 * G.pxScale) {
-      // dimmed by the lit fraction, as the disc will be: a crescent planet is not a full round glow
-      let nxy = i.uv / max(rho, rr0);
-      let nz = sqrt(max(1.0 - dot(nxy, nxy), 0.0));
-      let ln = nxy.x * dot(i.sun.xyz, G.right) + nxy.y * dot(i.sun.xyz, G.up) - nz * dot(i.sun.xyz, G.fwd);
-      gm = mix(1.0, smoothstep(-0.15, 0.3, ln), smoothstep(0.7, 2.0, rr0 / G.pxScale));
-    }
-    let inner = min(1.0, (1.0 - i.psf.w) / max(1.0 - smoothstep(${END0}, ${END1}, rr0 / G.pxScale), 0.001));
-    gm *= mix(inner, 1.0, smoothstep(rr0 - 0.5, rr0 + 0.5, rho));
-    out += i.col.rgb / max(max(i.col.r, i.col.g), i.col.b) * i.psf.x * exp(-0.5 * skirt * skirt) * gm;
+    // the glow is round, dimmed by the lit fraction; its colour and brightness converge on the lit disc's own, then it is gone
+    let tq = rr0 / G.pxScale;
+    let gout = 1.0 - smoothstep(${END0}, ${END1}, tq);
+    let frac = 0.5 + 0.5 * dot(i.sun.xyz, -normalize(i.c.xyz));
+    let farC = i.col.rgb / max(max(i.col.r, i.col.g), i.col.b) * i.psf.x;
+    let nearC = min(i.col.rgb * 0.3 * (0.25 + 0.75 * frac), farC);
+    var gm = mix(1.0, min(1.0, (1.0 - i.psf.w) / max(gout, 0.001)), 1.0 - smoothstep(rr0 - 0.5, rr0 + 0.5, rho));
+    out += mix(farC, nearC, smoothstep(${NEAR0}, ${NEAR1}, tq)) * gout * exp(-0.5 * skirt * skirt) * gm;
   }
   if (i.psf.w > 0.0) {
     let ndc = (i.pos.xy / G.viewport * 2.0 - 1.0) * vec2f(1.0, -1.0);

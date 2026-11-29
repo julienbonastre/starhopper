@@ -2,7 +2,7 @@
 // true radius grows, for every glow size the shader can pick, and the reach is never less than the disc itself.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { drawnRadius, edgeSigma, farSigma, GLOW_CAP, SIGMA_MIN, SLOPE, REACH } from '../web/src/planet-lod.js';
+import { peakBrightness, drawnRadius, edgeSigma, farSigma, GLOW_CAP, SIGMA_MIN, SLOPE, REACH } from '../web/src/planet-lod.js';
 
 test('drawn radius never shrinks as the disc grows, from a speck to a screenful', () => {
   assert.ok(REACH * SLOPE <= 1 + 1e-12, 'the edge may not be pulled in faster than the disc grows');
@@ -25,4 +25,15 @@ test('the glow is capped, and is the crisp limb once the disc is a few pixels ac
   assert.ok(edgeSigma(0, 2) > edgeSigma(5, 2));
   // the same hand-over in CSS pixels at any render scale
   assert.ok(Math.abs(drawnRadius(3 * 2.7, 2 * 2.7, 2.7) / 2.7 - drawnRadius(3, 2, 1)) < 1e-9);
+});
+test('the glow brightness has no local maximum while the disc resolves, and is gone by 6 CSS px', () => {
+  for (const [far, near] of [[2.6, 0.4], [1, 0.9], [0.05, 0.3], [2.6, 2.6]]) {
+    let last = Infinity;
+    for (let q = 0; q < 30; q += 0.01) {
+      const p = peakBrightness(q, far, near);
+      assert.ok(p <= last + 1e-12, `brighter at q=${q}: ${p} > ${last}`);
+      last = p;
+    }
+    assert.equal(peakBrightness(6, far, near), 0);
+  }
 });
