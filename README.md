@@ -91,6 +91,7 @@ Sound is on by default: a drone and wind that follow your speed, under music com
 | **Galaxies** | GLADE 2.3 as points out to 870 million light years; 10,900 OpenNGC and Local Volume galaxies with size, tilt and type, with distances from the Updated Nearby Galaxy Catalog and Cosmicflows-3 where they exist |
 | **Planets of other stars** | NASA Exoplanet Archive: 4,520 host stars and their 6,063 planets, with period, distance from the star, size, mass, year announced and method of discovery |
 | **Cosmic microwave background** | NASA's WMAP nine-year temperature map (false colour), from the LAMBDA archive. It is the wall at the edge of the map. |
+| **Quasars** | SDSS DR16Q (Lyke et al. 2020, via VizieR VII/289, public domain): 750,404 quasars with a spectroscopic redshift, each placed at the comoving distance of its redshift (Planck 2018) in its measured direction, out to about 9 billion parsecs. A separate point layer, fetched (4.5 MB) only once you are some hundreds of megaparsecs out. |
 
 Every source, with its licence and credit, is listed in the app under "Data and credits" and in the generated `data/manifest.json`.
 
@@ -121,6 +122,7 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 ### The deep universe
 
 - The map ends at the cosmic microwave background, 45.2 billion light years away (redshift 1089, Planck 2018 cosmology). Everything is plotted where it is now; past 330 million light years the panel also gives the redshift of where you are and how long ago the light we see from there set out.
+- **Quasars and the footprint of the survey**: the only measured objects past 870 million light years are the SDSS quasars, and they are drawn as points, nothing more. Their sky coverage is the survey's: you will see wedges, stripes and an empty half of the sky where SDSS did not observe (and a gap along the Milky Way). That is real, not a bug and not the cosmic web. The layer says nothing about structure: the catalogue is a flux-limited sample of the brightest quasars, so it thins with distance whatever the universe does. Their brightness is not the catalogue's (a hash of the index varies it a little). Quasars farther than the survey's reach are not missing in the universe, only unseen by SDSS. Points fade in between 200 million and 5 billion parsecs from the Sun, fade out within 300 to 1,200 million parsecs of the camera, and dim with distance so that the whole survey seen from near the wall does not saturate; these are display choices. Positions are quantised to 0.0055 degrees and 0.22 megaparsecs, and a quasar's redshift includes its own motion, which is not corrected for.
 - Between the survey (870 million light years) and the wall nothing measured is drawn: only the procedural fill.
 - The wall is the microwave background as seen from the Earth. Every place in the universe has its own, so flying up to ours is a convention of this map. It is kept dim and appears only from 20 billion light years out, once the galaxies have thinned to almost none. The flight stops at 94% of the way, where the picture still reads as a wall.
 
@@ -160,7 +162,7 @@ Download:
 
 - `index.html` is 157 kB (58 kB gzipped) and holds all the code.
 - Needed before the first frame: about 0.9 MB (the page, the star and galaxy indexes, the detailed galaxies and the first star tile).
-- Streamed afterwards as you fly: star tiles 42 MB in 1,797 files (the view from Earth uses about 14 MB), galaxy tiles 5.6 MB, names, nebulae and exoplanets 0.9 MB, the Earth image 2.3 MB, the Moon and planet maps 3.9 MB (each fetched on the way to its body), the microwave background 1.2 MB (fetched a few billion light years out), the galaxy density grid 0.8 MB.
+- Streamed afterwards as you fly: star tiles 42 MB in 1,797 files (the view from Earth uses about 14 MB), galaxy tiles 5.6 MB, names, nebulae and exoplanets 0.9 MB, the Earth image 2.3 MB, the Moon and planet maps 3.9 MB (each fetched on the way to its body), the microwave background 1.2 MB (fetched a few billion light years out), the quasars 4.5 MB (fetched some hundreds of megaparsecs out), the galaxy density grid 0.8 MB.
 
 ## Running it yourself
 
