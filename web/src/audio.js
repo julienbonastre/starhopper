@@ -16,6 +16,10 @@ const BELLS = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];   // the major pentatonic, tw
 // root note per scale: Solar System, stellar neighbourhood, Milky Way, Local Group, cosmic web (falling fifths)
 const ROOT = [110, 82.41, 65.41, 49, 36.71];
 
+// The only looped buffer in the sound: 2 s of white noise. White noise has no phase to match, so the seam (last sample
+// to first) is as ordinary a step as any two neighbours in it, and the band-pass after it smooths that over; the test
+// checks the seam against the buffer's own largest neighbour step.
+export function noiseData(n) { const d = new Float32Array(n); let s = 12345; for (let i = 0; i < n; i++) { s = (s * 1664525 + 1013904223) | 0; d[i] = (s >>> 8) / 8388608 - 1; } return d; }
 function build(c) {
   // 'playback': ask for a deep output buffer. The default ('interactive') keeps it as shallow as it can, for
   // instruments that must answer a key press at once; the price is that the sound skips whenever the machine is
@@ -44,8 +48,7 @@ function build(c) {
   }
   lp.connect(droneGain); droneGain.connect(master);
   // noise: two seconds of white noise, looped, through a band-pass that speed sweeps upward
-  const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = buf.getChannelData(0);
-  let s = 12345; for (let i = 0; i < d.length; i++) { s = (s * 1664525 + 1013904223) | 0; d[i] = (s >>> 8) / 8388608 - 1; }
+  const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate); buf.copyToChannel(noiseData(ctx.sampleRate * 2), 0);
   const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
   noiseFilter = ctx.createBiquadFilter(); noiseFilter.type = 'bandpass'; noiseFilter.frequency.value = 180; noiseFilter.Q.value = 0.9;
   noiseGain = ctx.createGain(); noiseGain.gain.value = 0;
@@ -92,7 +95,7 @@ export function audioStats() {
     paramWritesPerSec: +stat.rate.toFixed(2), renderLoad: stat.load == null ? null : +stat.load.toFixed(2), renderPeakLoad: stat.peakLoad == null ? null : +stat.peakLoad.toFixed(2), underrunRatio: stat.underrun == null ? null : +stat.underrun.toFixed(4),
     underrunEvents: ps && ps.underrunEvents != null ? ps.underrunEvents : null, underrunMs: ps && ps.underrunDuration != null ? Math.round(ps.underrunDuration * 1000) : null, reverbSecs, volume, gain: +gainOf(volume).toFixed(3) };
 }
-export const _ctx = () => ctx;
+export const _ctx = () => ctx, _out = () => out;
 export function audioStatsLine() { const a = audioStats(); return a.built === false ? 'audio off' : `audio ${a.state} ${a.sampleRate} Hz  lat ${a.baseLatencyMs}/${a.outputLatencyMs} ms  writes ${a.paramWritesPerSec}/s  load ${a.renderLoad ?? '-'}  underruns ${a.underrunEvents ?? a.underrunRatio ?? '-'}`; }
 // one chord: each note a pair of detuned voices through a soft low-pass, swelling for seconds and fading for longer
 function chord(root, t) {

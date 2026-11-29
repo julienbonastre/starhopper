@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
-import { findClicks, loudness, truePeak } from '../web/src/audio.js';
+import { findClicks, loudness, truePeak, noiseData } from '../web/src/audio.js';
 
 const RATE = 44100;
 const tone = (secs, amp = 0.2) => { const a = new Float32Array(RATE * secs); for (let i = 0; i < a.length; i++) a[i] = amp * (Math.sin(i * 0.02) + 0.5 * Math.sin(i * 0.05)) + 0.003 * Math.sin(i * 1.3); return a; };
@@ -45,4 +45,14 @@ test('a session of control traffic renders without clicks, at a sensible loudnes
     assert.ok(full.over === 0 && full.truePeakDb < 0.5, 'full slider peak ' + full.truePeakDb);
     assert.ok(dflt.paramWrites / 60 < 30, 'parameter writes per second ' + dflt.paramWrites / 60);
   } finally { srv.close(); await b.close(); }
+});
+
+test('the one looped buffer (2 s of noise) has a seam no bigger than its own neighbour steps', () => {
+  for (const rate of [44100, 48000]) {
+    const d = noiseData(rate * 2); let worst = 0, sum = 0; for (let i = 1; i < d.length; i++) { const x = Math.abs(d[i] - d[i - 1]); worst = Math.max(worst, x); sum += x; }
+    const seam = Math.abs(d[0] - d[d.length - 1]);
+    assert.ok(seam <= worst, `seam step ${seam} vs largest ${worst}`);
+    assert.ok(seam < 6 * sum / d.length, 'seam step is within the usual spread of a neighbour step');
+    assert.ok(Math.abs(d[0]) <= 1 && Math.abs(d[d.length - 1]) <= 1);
+  }
 });
