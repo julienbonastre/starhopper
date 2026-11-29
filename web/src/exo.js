@@ -41,11 +41,12 @@ const TINT = array<vec3f, 4>(vec3f(0.60, 0.54, 0.48), vec3f(0.52, 0.68, 0.78), v
   let w = smoothstep(1.0, 2.5, rpx);
   return mix(vec4f(speck, 0.0), disc, w);
 }
-// an orbit: a circle of 128 segments about the star
+// an orbit: a circle of 1440 segments about the star (a quarter of a degree each: close to a planet on a wide
+// orbit, fewer show as corners)
 struct RO { @builtin(position) pos: vec4f, @location(0) a: f32 }
 @vertex fn rvs(@builtin(vertex_index) vi: u32, @location(0) c: vec4f, @location(1) e1: vec4f, @location(2) e2: vec4f) -> RO {
   var o: RO;
-  let t = f32(vi) * 0.0490873852;
+  let t = f32(vi) * 0.00436332313;
   let rel = c.xyz + (e1.xyz * cos(t) + e2.xyz * sin(t)) * c.w;
   let s = project(rel);
   o.pos = vec4f(s.xy, s.z, 1.0); o.a = e1.w;
@@ -115,7 +116,7 @@ export function initExo(gpu, globalsBuf, hosts, planets) {
   function draw(pass) {
     if (!nR && !nS) return;
     pass.setBindGroup(0, bind);
-    if (nR) { pass.setPipeline(rings); pass.setVertexBuffer(0, rBuf); pass.draw(129, nR); }
+    if (nR) { pass.setPipeline(rings); pass.setVertexBuffer(0, rBuf); pass.draw(1441, nR); }
     if (nS) { pass.setPipeline(spheres); pass.setVertexBuffer(0, sBuf); pass.draw(4, nS); }
   }
   return { update, draw, active, MAX };
