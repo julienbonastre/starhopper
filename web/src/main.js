@@ -2,7 +2,7 @@
 import { $, initGpu, GLOBALS_SIZE } from './gpu.js';
 import { cam, basis, lookQuat, PC_LY, PC_AU, C_PC_S } from './camera.js';
 import { flight, initInput, updateFlight, flyTo, cancelGoto } from './flight.js';
-import { quality, LEVEL, MOBILE, keep } from './quality.js';
+import { quality, LEVEL, MOBILE, NAMES, keep } from './quality.js';
 import { initPoints } from './points.js';
 import { initGalaxies } from './galaxies.js';
 import { initPost } from './post.js';
@@ -74,29 +74,35 @@ async function main() {
 
   const state = { frozen: false, shot: null, snap: 1, frames: 0, skip: {} };   // skip: passes left out, for profiling
   // ---- view state
-  let resScale = quality.startScale, W = 0, H = 0, pxScale = 1;
+  // ?scale=0.45 pins the render scale (and switches the adaptive controller off): for looking at what a phone that sits low sees
+  const forced = +params.get('scale') || 0;
+  let resScale = forced ? Math.max(0.2, Math.min(1, forced)) : quality.startScale, W = 0, H = 0, pxScale = 1, OW = 0, OH = 0;
   const resize = () => {
     const dpr = Math.min(devicePixelRatio || 1, 3);
     let s = dpr * resScale;
     const cw = canvas.clientWidth, ch = canvas.clientHeight;
     if (cw * ch * s * s > quality.maxPixels) s = Math.sqrt(quality.maxPixels / (cw * ch));
     const w = Math.max(2, Math.round(cw * s)), h = Math.max(2, Math.round(ch * s));
-    if (w === W && h === H) return;
-    W = canvas.width = w; H = canvas.height = h; pxScale = w / cw;
-    post.resize(W, H); gal.resize(W, H);
-    if (gpu.offscreen) { offTex?.destroy(); offTex = device.createTexture({ size: [W, H], format: gpu.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }); offView = offTex.createView(); }
+    // the canvas keeps the display's own resolution (up to 4K) and the scene is upscaled into it by the final pass,
+    // instead of leaving the browser to stretch a small canvas
+    let ow = w, oh = h;
+    if (!params.has('rawcanvas') && w < cw * dpr - 1 && cw * ch * dpr * dpr <= 3840 * 2160) { ow = Math.round(cw * dpr); oh = Math.round(ch * dpr); }
+    if (w === W && h === H && ow === OW && oh === OH) return;
+    W = w; H = h; OW = canvas.width = ow; OH = canvas.height = oh; pxScale = w / cw;
+    post.resize(W, H, OW, OH); gal.resize(W, H);
+    if (gpu.offscreen) { offTex?.destroy(); offTex = device.createTexture({ size: [OW, OH], format: gpu.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }); offView = offTex.createView(); }
   };
   let offTex, offView;
   // test rigs: the current frame as a PNG data URL (works in ?offscreen mode, where nothing is presented)
   const capture = async () => {
     await new Promise((r) => { state.shot = r; });
     if (!gpu.offscreen) return canvas.toDataURL('image/png');
-    const row = Math.ceil(W * 4 / 256) * 256, buf = device.createBuffer({ size: row * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = device.createCommandEncoder(); enc.copyTextureToBuffer({ texture: offTex }, { buffer: buf, bytesPerRow: row }, [W, H]); queue.submit([enc.finish()]);
+    const row = Math.ceil(OW * 4 / 256) * 256, buf = device.createBuffer({ size: row * OH, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = device.createCommandEncoder(); enc.copyTextureToBuffer({ texture: offTex }, { buffer: buf, bytesPerRow: row }, [OW, OH]); queue.submit([enc.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
-    const src = new Uint8Array(buf.getMappedRange()), c2 = document.createElement('canvas'); c2.width = W; c2.height = H;
-    const g = c2.getContext('2d'), img = g.createImageData(W, H);
-    for (let y = 0; y < H; y++) img.data.set(src.subarray(y * row, y * row + W * 4), y * W * 4);
+    const src = new Uint8Array(buf.getMappedRange()), c2 = document.createElement('canvas'); c2.width = OW; c2.height = OH;
+    const g = c2.getContext('2d'), img = g.createImageData(OW, OH);
+    for (let y = 0; y < OH; y++) img.data.set(src.subarray(y * row, y * row + OW * 4), y * OW * 4);
     g.putImageData(img, 0, 0); buf.destroy();
     return c2.toDataURL('image/png');
   };
@@ -153,7 +159,8 @@ async function main() {
   else { const s = bodies.launch(); cam.p.set(s.p); lookQuat(cam.q, s.at[0] - s.p[0], s.at[1] - s.p[1], s.at[2] - s.p[2], s.up[0], s.up[1], s.up[2]); basis(); }
 
   const magCap = +(params.get('mag') || 13);   // ?mag=6 caps the faintest star drawn (keeps software test rigs fast)
-  let exposureBase = 32, exposure = 32, showPerf = false, hudT = 0;
+  let exposureBase = 32, exposure = 32, showPerf = params.has('perf'), hudT = 0;   // ?perf shows the H panel from the start (a phone has no H key)
+  $('perf').hidden = !showPerf;
   const E_THRESH = 0.0035 * 2 * Math.PI * 0.62 * 0.62;   // energy at which a star is culled (see stars.js)
   const E_MAX = 2 * Math.PI * 2.6 * 26 * 26;             // energy at which a star sprite stops growing
 
@@ -728,7 +735,7 @@ async function main() {
       // the display's refresh period: the median of recent frame intervals (they jitter a couple of ms either way).
       // Only ever revised downward, so a slow spell is not mistaken for a slower display.
       if (dtK >= 128) { dtSort.set(dts); dtSort.sort(); if (dtSort[64] < period) period = dtSort[64]; }
-      if (!gpu.offscreen && !params.has('fixed')) {
+      if (!gpu.offscreen && !forced && !params.has('fixed')) {
         if (late > 0.04 && gpuMs > budget * 0.55 && (resScale > 0.45 || adaptMag > -2)) {
           // resolution first; once that is as low as it goes, fewer (fainter) stars, a quarter magnitude at a time
           if (resScale > 0.6 || adaptMag <= -2) { resScale = Math.max(0.45, resScale * 0.9); resize(); } else adaptMag -= 0.25;
@@ -754,7 +761,7 @@ async function main() {
       $('hn').textContent = bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : zHere > 0 ? 'redshift ' + (zHere < 10 ? zHere.toFixed(2) : zHere.toFixed(0)) + '  \u00b7  ' + lookback(zHere).toFixed(lookback(zHere) < 10 ? 2 : 1) + ' Gyr ago' : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
       if (show.sound) updateSound(Math.max(0, Math.min(1, flight.speed / Math.max(flight.context, 1e-12) / 6)), fromSol < 0.01 ? 0 : fromSol < 1500 ? 1 : fromMW < 60000 ? 2 : fromMW < 1.6e6 ? 3 : 4, Math.max(0, Math.min(1, 1 - Math.log10(Math.max(stars.near.dist, 1e-6) / 1e-4) / 4)));
       if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; }
-      if (showPerf) { const s = stars.stats(), g2 = galPts.stats(); $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\n${W}x${H}  scale ${resScale.toFixed(2)}\n${s.drawn.toLocaleString()} stars in ${s.tiles} tiles\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.drawn.toLocaleString()} galaxies\n${audioStatsLine()}`; }
+      if (showPerf) { const s = stars.stats(), g2 = galPts.stats(); $('perf').textContent = `${fps.toFixed(0)} fps  gpu ${gpuMs.toFixed(2)} ms  cpu ${cpuMs.toFixed(2)} ms\nquality ${NAMES[LEVEL]} (${LEVEL})  frame ${frameMs.toFixed(1)} ms of ${(period * 1000).toFixed(1)}\nrender ${W}x${H} -> screen ${OW}x${OH}\nscale ${resScale.toFixed(2)}${forced ? ' (pinned)' : ''}  ${pxScale.toFixed(2)} px/css  mag ${adaptMag.toFixed(2)}\n${s.drawn.toLocaleString()} stars in ${s.tiles} tiles\n${s.loaded.toLocaleString()} loaded, ${s.pending} pending\nexposure ${exposure.toPrecision(3)}  mag ${magLimit.toFixed(1)} / ${galLimit.toFixed(1)}\n${g2.drawn.toLocaleString()} galaxies\n${audioStatsLine()}`; }
     }
   }
   say('Loading the nearest stars', 0.7);
@@ -782,6 +789,6 @@ async function main() {
     const budget = period * 1000;
     return { frameMs: stat(b.frame), gpuMs: stat(b.gpu), late: b.frame.filter((x) => x > budget * 1.6).length, gpuOver: b.gpu.filter((x) => x > 8.3).length, legs, size: [W, H], scale: resScale, level: LEVEL, mem: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
   };
-  window.SH = { audioLevel: level, audioTest: renderTest, audioStats, flyPose, deep, bodies, pick, target, labels, bench: runBench, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], scale: resScale }), frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, qso, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
+  window.SH = { audioLevel: level, audioTest: renderTest, audioStats, flyPose, deep, bodies, pick, target, labels, bench: runBench, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], out: [OW, OH], scale: resScale }), frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, qso, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
 }
 main().catch((e) => { console.error(e); body.className = 'l e'; $('s').textContent = (e.cause ? '' : 'Failed to start: ') + e.message; });
