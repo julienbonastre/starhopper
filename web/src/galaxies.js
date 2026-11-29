@@ -177,22 +177,32 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   let disc = rad * THIN / p.hz * exp(-az / p.hz);                       // the thin disc: arms, young stars, gas
   let thick = rad * (1.0 - THIN) / p.hzt * exp(-az / p.hzt);            // the thick disc: old stars, featureless
   if (disc + thick < 1e-4 && bul < 1e-4 && p.irr < 0.5) { return vec4f(0.0); }
-  let th = atan2(q.y, q.x) * p.wind;
+  // Each galaxy's arms are its own, from its seed (the same in every frame and at every tier): a lopsided, slightly
+  // off-centre disc, a pitch that opens and closes with radius, arms of unequal strength that fade in and out, and
+  // spurs that come and go. (The pitch term is the integral of a bounded variation, so the phase never turns back.)
+  let us = u32(p.seed) * 5u;
+  let g1 = rnd(us + 1u); let g2 = rnd(us + 2u); let g3 = rnd(us + 3u); let g4 = rnd(us + 4u);
+  let qa = q.xy - (vec2f(g3, g4) - 0.5) * 0.14 * smoothstep(0.05, 0.5, r);
+  let ra = length(qa);
+  let lr = log(max(ra, 0.02));
+  let th = atan2(qa.y, qa.x) * p.wind;
   var n1 = 0.5; var n2 = 0.5; var nf = 0.5; var nc = 0.5; var wob = 0.0;
   // real arms are not ruled spirals: a slow wander in phase bends, forks and breaks them (on a lattice turned
   // away from the axes)
   let wd = max(detail, p.wob);
-  if (wd > 0.0) { wob = (vnoise(vec3f(q.x * 1.9 + q.y * 1.6, q.y * 1.9 - q.x * 1.6, 0.37) + sd * 1.3) - 0.5) * 3.0 * wd; }
+  if (wd > 0.0) { wob = (vnoise(vec3f(q.x * 1.9 + q.y * 1.6, q.y * 1.9 - q.x * 1.6, 0.37) + sd * 1.3) - 0.5) * (2.4 + 2.6 * g1) * wd; }
   // A barred galaxy's arms spring from the ends of its bar: their phase is set so that an arm's crest passes
   // through each end (the bar lies at half the phase angle, and reaches RBAR), and they are held off inside it.
   var barOff = 0.0; var r0 = 0.04; var r1 = 0.22;
   if (p.bar > 0.0) { barOff = -(p.arms * (p.phase * 0.5 * p.wind - log(RBAR) * p.pitch) + p.phase); r0 = RBAR * 0.7; r1 = RBAR * 1.2; }
-  let ph = p.arms * (th - log(max(r, 0.02)) * p.pitch) + p.phase + barOff + wob;
+  let ph = p.arms * (th - (lr + (0.07 + 0.1 * g1) * sin(lr * (1.5 + 2.0 * g2) + 6.283 * g3)) * p.pitch) + p.phase + barOff + wob;
   let c = 0.5 + 0.5 * cos(ph);
   let c2 = 0.5 + 0.5 * cos(2.0 * ph + 1.3 - wob * 1.6);          // spurs and secondary arms at twice the count
   let inner = smoothstep(r0, r1, r) * (1.0 - 0.6 * smoothstep(0.8, 1.4, r));     // arms calm down toward the rim
   let c4 = c * c * c * c;
-  let arm = c4 * 2.05 + c2 * c2 * 1.17;                         // main arms + spurs; mean 1 around the circle
+  let strength = (1.0 + 0.45 * cos(th - 6.283 * g4)) * (0.8 + 0.2 * cos(lr * 3.0 + 6.283 * g2));
+  let spur = 0.3 + 1.4 * max(0.0, sin(lr * 2.5 + 6.283 * g3));
+  let arm = c4 * 2.05 * strength + c2 * c2 * 1.17 * spur;      // main arms + spurs; mean about 1 around the circle
   if (detail > 0.0) { let n = galNoise(qn, sd, t, foot); n1 = n.x; n2 = n.y; nc = n.z; nf = n.w; }
   let clumps = mix(1.0, 0.25 + 1.5 * n1, p.clump * (0.5 + 0.5 * detail));
   // star formation is patchy along the arms: they break into bright stretches and gaps
@@ -215,21 +225,31 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
     let zp = THIN / p.hz * exp(-az / p.hz) + (1.0 - THIN) / p.hzt * exp(-az / p.hzt);
     col = irrLight(q.xy, p, nf, detail) * 0.5 * zp * (1.0 - smoothstep(0.75, 1.65, r));
   } else {
-    col += HII * disc * smoothstep(0.62, 0.8, n2) * arm * inner * (p.armC + p.clump * 0.6) * 1.5 * detail;
+    // star-forming knots strung along the arms: pink H II regions and blue clusters, small and sharp-edged
+    col += HII * disc * (smoothstep(0.62, 0.7, n2) * arm + 0.6 * smoothstep(0.62, 0.72, nc) * c4 * strength) * inner * (p.armC + p.clump * 0.6) * 1.7 * detail;
+    col += YOUNG * disc * smoothstep(0.66, 0.73, n1) * c4 * strength * inner * p.armC * 1.2 * detail;
     if (p.bar > 0.0) {
       let wy = mix(0.012, 0.0024, tidy);       // a loose, fat bar in an irregular
       col += OLD * p.bar * (1.0 - p.fb) * mix(1.0, 4.0, tidy) * exp(-(xb.x * xb.x) / (0.6 * RBAR * RBAR) - (xb.y * xb.y) / wy - q.z * q.z / 0.003);
     }
   }
-  let cd = 0.5 + 0.5 * cos(ph + 0.85);
+    // the lane: on the inner side of the arm, with a sharp inner edge and a soft fade toward the crest
+  let lt = fract((1.6 - ph) / 6.2832);
+  let lane = smoothstep(0.0, 0.008, lt) * (1.0 - smoothstep(0.008, 0.07, lt));
+  // (band-limited: a lane narrower than a couple of pixels would be a hairline that shimmers, so it gives way to the
+  // soft arm shading as the galaxy shrinks)
+  let laneW = 0.05 * 6.283 * max(r, 0.05) / (p.arms * p.pitch);
+  let laneK = smoothstep(3.0, 7.0, laneW / max(foot, 1e-5));
   // dust: a thin, patchy layer. Its mid-plane wanders and its density comes in clouds, so that seen edge-on (or from
   // inside) the lane breaks up into rifts and windows instead of one ruled line.
   let zd = abs(q.z + (n1 - 0.5) * p.hz * 1.3 * detail);
   // (a layer thinner than three pixels is spread to three, keeping its column, and its clouds are averaged: one or
   // two pixels of thresholded cloud is a row of blocky dashes, not a lane)
+  // thin dust threads: the contours of the finest noise
+  let rid = mix(0.5, 1.0 - smoothstep(0.0, 0.07, abs(nc - 0.5)), detail);
   let hd0 = p.hz * 0.32; let hd = max(hd0, foot * 3.0 * wide);
   let cloud = mix(1.0, mix(2.0, 5.0 * smoothstep(0.46, 0.64, nf * 0.45 + nc * 0.55), smoothstep(0.3, 0.85, hd0 / hd)), detail);
-  let dust = (1.0 - p.fb) * hd0 / hd * exp(-r / (p.h * 1.5) - zd / hd) * (0.2 + 2.4 * cd * cd * cd * cd * inner * p.armC + p.clump) * 1.9 * cloud * (1.0 - smoothstep(1.0, 1.5, r)) * select(1.0, 0.15, p.irr > 0.5);
+  let dust = (1.0 - p.fb) * hd0 / hd * exp(-r / (p.h * 1.5) - zd / hd) * (0.2 + 24.0 * lane * laneK * mix(1.0, 0.15 + 1.5 * smoothstep(0.35, 0.62, n1), detail) * (0.25 + 1.5 * rid) * (1.0 - 0.95 * smoothstep(0.45, 0.9, r)) * inner * p.armC + p.clump) * 1.9 * cloud * (1.0 - smoothstep(1.0, 1.5, r)) * select(1.0, 0.15, p.irr > 0.5);
   return vec4f(col, dust);
 }
 `;
@@ -559,7 +579,7 @@ fn grain(d: vec3f) -> f32 {
 }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   // a wide tent over the reduced-resolution haze: the march's sampling pattern does not survive it
-  let t = 1.25 / vec2f(textureDimensions(src));
+  let t = 0.95 / vec2f(textureDimensions(src));
   var c = textureSampleLevel(src, smp, i.uv, 0.0) * 0.2;
   c += (textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0)
       + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0)) * 0.2;
