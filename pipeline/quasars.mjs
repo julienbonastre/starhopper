@@ -17,8 +17,9 @@ export const QUASAR_SOURCES = {
   dr16q: {
     title: 'SDSS DR16Q quasar catalogue (VizieR VII/289): position and redshift',
     url: 'https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=VII/289/dr16q&-out=RAJ2000,DEJ2000,z&-out.max=unlimited',
-    sha256: 'da7955daf86e813bfa9a1d375f106f6b326fcfaaac9d44c6b12e2e656162bf58',
-    file: 'dr16q.tsv', table: true,
+    // of the rows in byte order: VizieR sends them in a different order on each request (see fetchSource)
+    sha256: '5ab3e579d9b3e14694bb8f5945558a8b9b26e0849ca7cf3e758cf0087ead020b',
+    file: 'dr16q.tsv', table: true, sortRows: true,
     licence: 'Public domain (SDSS data release); VizieR open licence (Etalab 2.0); cite the authors',
     credit: 'Lyke et al. 2020, ApJS 250, 8 (SDSS-IV eBOSS), via VizieR (CDS, Strasbourg)',
     home: 'https://cdsarc.cds.unistra.fr/viz-bin/cat/VII/289',

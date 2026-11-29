@@ -46,6 +46,14 @@ export async function fetchSource(src, { printSha = false } = {}) {
     }
     if (err) throw new Error(`could not fetch ${src.url}: ${err.message}`);
   }
+  // VizieR returns a large table's rows in an order that changes from one request to the next. A source marked
+  // sortRows has its rows put in byte order under the three header lines, so the same rows always give the same file.
+  if (src.sortRows) {
+    const text = readFileSync(file, 'utf8'), lines = text.split('\n').filter(Boolean);
+    const head = lines.slice(0, 3), rows = lines.slice(3).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const sorted = head.concat(rows).join('\n') + '\n';
+    if (sorted !== text) writeFileSync(file, sorted);
+  }
   const sum = await sha256File(file);
   if (printSha) console.log(`  ${src.file} sha256 ${sum}`);
   if (src.sha256 && sum !== src.sha256) throw new Error(`checksum mismatch for ${src.file}: expected ${src.sha256}, got ${sum}. Delete .cache/${src.file} if the download was cut off.`);
