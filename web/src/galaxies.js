@@ -125,8 +125,10 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   // dust: a thin, patchy layer. Its mid-plane wanders and its density comes in clouds, so that seen edge-on (or from
   // inside) the lane breaks up into rifts and windows instead of one ruled line.
   let zd = abs(q.z + (n1 - 0.5) * p.hz * 1.3 * detail);
-  let hd0 = p.hz * 0.32; let hd = max(hd0, foot * 1.6 * wide);
-  let cloud = mix(1.0, 5.0 * smoothstep(0.46, 0.64, nf * 0.45 + nc * 0.55), detail);
+  // (a layer thinner than three pixels is spread to three, keeping its column, and its clouds are averaged: one or
+  // two pixels of thresholded cloud is a row of blocky dashes, not a lane)
+  let hd0 = p.hz * 0.32; let hd = max(hd0, foot * 3.0 * wide);
+  let cloud = mix(1.0, mix(2.0, 5.0 * smoothstep(0.46, 0.64, nf * 0.45 + nc * 0.55), smoothstep(0.3, 0.85, hd0 / hd)), detail);
   let dust = (1.0 - p.fb) * hd0 / hd * exp(-r / (p.h * 1.5) - zd / hd) * (0.2 + 2.4 * cd * cd * cd * cd * inner * p.armC + p.clump) * 1.9 * cloud * (1.0 - smoothstep(1.0, 1.5, r));
   return vec4f(col, dust);
 }
