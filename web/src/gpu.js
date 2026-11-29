@@ -37,3 +37,38 @@ fn project(rel: vec3f) -> vec4f {
 }
 `;
 export const GLOBALS_SIZE = 96;
+
+// Per-pass GPU timing: a pair of timestamp queries for each named slot, resolved together and read back a frame or
+// two late. slot(i) is a pass's timestampWrites; open(i) and close(i) are for a slot that spans several passes (the
+// first and the last). The total runs from the first slot's start to the last one's end, so it includes whatever the
+// GPU did in between. Chrome rounds timestamps to 0.1 ms unless its WebGPU developer features are switched on.
+export function initTimer(device, names) {
+  const n = names.length, set = device.createQuerySet({ type: 'timestamp', count: 2 * n });
+  const resolve = device.createBuffer({ size: 16 * n, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+  const read = device.createBuffer({ size: 16 * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const both = names.map((_, i) => ({ querySet: set, beginningOfPassWriteIndex: 2 * i, endOfPassWriteIndex: 2 * i + 1 }));
+  const begin = names.map((_, i) => ({ querySet: set, beginningOfPassWriteIndex: 2 * i })), end = names.map((_, i) => ({ querySet: set, endOfPassWriteIndex: 2 * i + 1 }));
+  const used = new Uint8Array(n), sent = new Uint8Array(n);
+  const t = {
+    names, busy: false, ms: new Float64Array(n), last: new Float64Array(n), total: 0, onTotal: null,
+    start() { used.fill(0); },
+    slot(i) { used[i] = 1; return both[i]; }, drop(i) { used[i] = 0; }, open(i) { used[i] = 1; return begin[i]; }, close(i) { return end[i]; },
+    finish(enc) { enc.resolveQuerySet(set, 0, 2 * n, resolve, 0); enc.copyBufferToBuffer(resolve, 0, read, 0, 16 * n); },
+    collect() { t.busy = true; sent.set(used); read.mapAsync(GPUMapMode.READ).then(done, fail); },
+  };
+  const fail = () => { t.busy = false; };
+  // nanoseconds, as a double, of query q relative to the first query that was written (64-bit values read as two halves:
+  // no BigInt is made)
+  const at = (a, q, hi0) => (a[2 * q + 1] - hi0) * 4294967296 + a[2 * q];
+  const done = () => {
+    const a = new Uint32Array(read.getMappedRange());
+    let first = Infinity, lastEnd = -Infinity, hi0 = -1;
+    for (let i = 0; i < n; i++) if (sent[i]) { if (hi0 < 0) hi0 = a[4 * i + 1]; const b = at(a, 2 * i, hi0), e = at(a, 2 * i + 1, hi0), ms = (e - b) / 1e6; if (b < first) first = b; if (e > lastEnd) lastEnd = e; t.last[i] = ms > 0 && ms < 500 ? ms : 0; } else t.last[i] = 0;
+    read.unmap(); t.busy = false;
+    const total = (lastEnd - first) / 1e6;
+    if (!(total > 0 && total < 500)) return;
+    for (let i = 0; i < n; i++) t.ms[i] += (t.last[i] - t.ms[i]) * 0.1;
+    t.total = total; if (t.onTotal) t.onTotal(total);
+  };
+  return t;
+}

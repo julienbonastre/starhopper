@@ -83,5 +83,5 @@ export function initQuasars(gpu, globalsBuf, base) {
     data[0] = gain * shown; data[7] = 0.8; data[3] = pxScale; data[4] = cam.p[0]; data[5] = cam.p[1]; data[6] = cam.p[2];
     queue.writeBuffer(buf, 0, data);
   }
-  return { update, count: () => count, on: () => gain > 0 && !!bind, draw(pass) { if (gain <= 0 || !bind) return; pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.draw(4, count); } };
+  return { update, count: () => count, on: () => gain > 0 && !!bind, drawn: () => (gain > 0 && bind ? count : 0), draw(pass) { if (gain <= 0 || !bind) return; pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.draw(4, count); } };
 }

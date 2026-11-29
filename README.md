@@ -149,7 +149,7 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 ### Not verified
 
 - **Visual review**: seven rounds with an independent critic that sees only the renders have not reached the brief's "nothing above minor". Round seven (v0.9.1, 60 renders) found no blockers, 11 majors and 17 minors. Open: the Milky Way's star grain reads as speckle; galaxies seen close are soft, and a small face-on spiral is a textbook pinwheel; the Magellanic Clouds are smooth ovals; Saturn's rings are flat; the cosmic web's glow is broad crossing bands. No rectangles, seams or banding, and nothing pops between frames.
-- **Phones**: the touch controls have been used on a Galaxy S23, but not tested methodically, and its frame rate is unmeasured.
+- **Phones**: the touch controls have been used on a Galaxy S23, but not tested methodically. Its frame rate has been read off the panel twice (about 70 fps on Medium, GPU 10.5 to 11.3 ms at any resolution); what takes that time is not yet known, and the pacing policy written for it (see Holding the frame rate) has only been run against a simulation of those numbers.
 - **Sharing a view** (image plus a link carrying position and heading) is not built.
 
 ## Performance and size
@@ -165,14 +165,38 @@ On a MacBook Pro (M5 Pro, 20 GPU cores), Chrome 158, macOS 26.7, High detail, 30
 - One GPU sample of 9,953 exceeded 8.3 ms, at the instant the last leg starts. It never delays a frame.
 - JS heap at the end of the run: 42 MB.
 
-Debugging the picture's resolution (URL parameters; `H` toggles the panel on a keyboard):
+### Holding the frame rate
 
-- `?perf` shows the H panel from the start, for a phone. It lists the quality tier, the smoothed frame interval against the display's refresh period, the render size against the screen size, the render scale and pixels per CSS pixel, GPU and CPU milliseconds.
+The frame loop aims for a rate the device can keep and trades as little of the picture for it as it can (`web/src/pace.js`, tested against simulated devices in `tests/pace.test.mjs`):
+
+- **The target rate** is the display's own, or the next whole fraction of it that can be held: 120 becomes 60, then 40, then 30 (never below 30). At a fraction every second, third or fourth refresh is rendered, evenly, and a frame only counts as late against that. The rate goes back up only after the picture is at full quality, frames have been on time and the GPU has measured well inside the faster rate's budget, for 12 seconds; a failed try doubles the wait.
+- **Two levers**, resolution first and then the star limit, in small steps, as before. Each step down is a trial: GPU time before and after is compared with what the step would save if the load went with the pixels (or the stars). A step that saves less than about a third of that is undone, and so is one that helps but could not reach the rate even at its floor; that lever is then left alone for two minutes. The picture never sits blurred for nothing.
+- **A sharp 60 beats a blurred 120**: while a slower rate of 50 fps or more is on offer the levers stop at scale 0.6 and one magnitude of stars. The rate only gives way when more than a fifth of frames are late and no lever is left.
+
+On a Galaxy S23 (Chrome, 120 Hz, Medium) the GPU took 10.5 to 11.3 ms whatever the resolution or the star count, about 70 frames a second. The old controller answered with scale 0.45 and two magnitudes fewer stars, and still missed. This one tries one step of each lever, finds both flat, and settles on 60 at the tier's full scale with every star, in about nine seconds (simulated from those numbers: not yet seen on the phone).
+
+Less is sent to the GPU as well. A sprite that is off screen is rejected by its vertex shader, but only after the shader has run for all four of its corners, and that costs the same at any resolution. Star and galaxy tiles that are wholly off screen are no longer drawn (they stay loaded, so turning round costs nothing), the two instanced lattices (the Milky Way's fill stars, the galaxies beyond the survey) are drawn only where they are in view, and a class of fill stars is skipped where none of it could show (close to the Sun, where the catalogue reaches them all). At a phone's resolution on Medium, in low Earth orbit: 2.94 million vertices a frame before, 1.38 million after; 19,000 light years out in the Milky Way: 1.31 million before, 0.65 million after. The pictures are identical (`tests/cull.test.mjs` holds the rule that nothing on screen is left out).
+
+### Debugging performance and resolution
+
+URL parameters (`H` toggles the panel on a keyboard):
+
+- `?perf` shows the H panel from the start, for a phone. Its lines, top to bottom:
+  - `fps`, `gpu ms` (first pass's start to last pass's end, smoothed), `cpu ms` (the frame's JavaScript);
+  - the quality tier, and the smoothed frame interval against the target interval;
+  - `rate 60 of 120 Hz`: the rate aimed for and the display's; `late`: the share of frames late against it in the last 1.5 s; then what the last trial of each lever found, as `scale flat 0/19%` (the step saved 0% of GPU time where a pixel-bound load would have saved 19%: undone), `helps`, or `short` (it helps, but not enough to reach the rate even at its floor: undone);
+  - the render size against the screen size; the render scale, pixels per CSS pixel and the star limit's offset;
+  - `ms`: the five passes that take longest, in milliseconds each (needs the browser's `timestamp-query`; Chrome rounds to 0.1 ms). With plain `?perf` the passes are `volume` (the ray-marched galaxies, large nebulae and web glow, at reduced resolution), `scene`, `bloom` and `final` (tone mapping and the upscale, at the screen's resolution whatever the scale);
+  - `verts`: vertices sent to the GPU in the last frame, by layer;
+  - stars and tiles on screen (of those chosen by brightness), tiles loaded, exposure, galaxy points.
+- `?perf=2` also splits the scene pass into one pass per layer (`sky`, `fill`, `galaxies`, `nebulae`, `far gal`, `beyond`, `quasars`, `stars`, `bodies`, `labels`) so each is timed. Every extra pass costs a tile-based GPU a load and a store of the scene target, so the frame is slower than in normal running: read how the time is split, not the total. On Apple GPUs passes overlap and the numbers do not add up to the total.
+- `?off=stars,galaxies,fill,quasars,volume,nebulae,post,upscale` (any of them; also `bodies`, `labels`, `beyond`, `cmb`, `web`) leaves passes out, for a device with no GPU timer or to check the timer: load once with nothing off and once with one pass off, and the difference in `gpu ms` is that pass. `post` is the bloom chain; `upscale` leaves the canvas at the render size so the final pass runs there; `cull` switches the off-screen culling off, to compare.
 - `?scale=0.45` pins the render scale (and switches the adaptive controller off), to see what a device that sits low sees.
+- `?fps=60` pins the target rate to the nearest whole fraction of the display's.
 - `?rawcanvas` leaves the canvas at the render size so the browser stretches it, as before the scene was upscaled by the final pass.
-- `?q=0|1|2` forces the quality tier; `?fixed` switches the adaptive controller off.
+- `?q=0|1|2` forces the quality tier; `?fixed` switches the adaptive controller off (rate, scale and star limit all stay put).
 
-Download:
+### Download
 
 - `index.html` is 157 kB (58 kB gzipped) and holds all the code.
 - Needed before the first frame: about 0.9 MB (the page, the star and galaxy indexes, the detailed galaxies and the first star tile).
