@@ -36,9 +36,22 @@ export function planetLine(p, methods) {
 // row: [key, name, x, y, z, stop, absmag, kind, radius] (parsecs; the Sun is the origin)
 // planets: for a star with known planets, their rows from the exoplanet archive ([name, period (days), axis (AU),
 // radius and mass (Earths), eccentricity, year announced, method]) and the list of method names
-export function facts(row, camDist, earthDist, planets, methods) {
+// one: for a planet of another star, [its archive row, its star's name]
+export function facts(row, camDist, earthDist, planets, methods, one) {
   const [, name, x, y, z, , absmag, kind, radius] = row, out = [], fromSun = Math.hypot(x, y, z);
   const b = kind === 2 ? BODY[name] : null;
+  if (kind === 4 && one) {
+    const [p, star] = one, [, per, axis, rad, mass, ecc, year, m] = p;
+    out.push(['What', 'Planet of the star ' + star]);
+    out.push(['From here', dist(camDist)], ['From the Earth', dist(earthDist)]);
+    if (rad !== null) out.push(['Size', num(rad * 12756) + ' km across (' + sig(rad) + ' × the Earth, ' + sizeClass(rad) + ')']);
+    if (mass !== null) out.push(['Mass', sig(mass) + ' × the Earth']);
+    if (per !== null) out.push(['Year', per < 2 ? sig(per * 24) + ' hours' : per < 1000 ? sig(per) + ' days' : sig(per / 365.25) + ' years']);
+    if (axis !== null) out.push(['From its star', sig(axis) + ' AU']);
+    if (ecc !== null && ecc >= 0.1) out.push(['Orbit', 'stretched (eccentricity ' + ecc + '); drawn here as a circle']);
+    out.push(['Found', year + (methods && methods[m] ? ', by ' + methods[m].toLowerCase() : '')]);
+    return { facts: out, line: 'An illustration. The size, the year and the distance from the star are measured (the archive estimates a size from a mass where only one is known). Its place on the orbit today, the tilt of the orbit, and its colour are not known: nobody has seen its surface.' };
+  }
   out.push(['What', b ? b[0] : /planets?$/.test(name) ? 'Star with known planets' : KIND[kind]]);
   out.push(['From here', dist(camDist)]);
   if (b) {

@@ -30,3 +30,13 @@ test('a star with known planets lists each with its size, year, orbit and discov
   assert.equal(v['TRAPPIST-1 x'], '300 Earth masses, found 2020 (radial velocity)');
   assert.match(f.line, /NASA Exoplanet Archive/);
 });
+
+test('a planet of another star gives its measured figures and says what is not known', () => {
+  const row = ['trappist-1 e', 'TRAPPIST-1 e', 10, 5, -1, 1e-9, 20, 4, 1.9e-10];
+  const f = facts(row, 1e-9, 12.4, undefined, ['Transit'], [['TRAPPIST-1 e', 6.101, 0.02925, 0.92, 0.692, 0.0051, 2017, 0], 'TRAPPIST-1']), v = Object.fromEntries(f.facts);
+  assert.equal(v.What, 'Planet of the star TRAPPIST-1');
+  assert.equal(v.Size, '11,736 km across (0.92 × the Earth, rocky size)');
+  assert.equal(v.Year, '6.1 days'); assert.equal(v['From its star'], '0.029 AU'); assert.equal(v.Found, '2017, by transit');
+  assert.equal(v.Orbit, undefined, 'a near-circular orbit needs no remark');
+  assert.match(f.line, /^An illustration\./);
+});
