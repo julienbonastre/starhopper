@@ -23,6 +23,7 @@ import { initExo, orbitAU, orbitPlane, AU_PC, RE_PC, REACH } from './exo.js';
 import { initCmb } from './cmb.js';
 import { initQuasars } from './quasars.js';
 import { createPacer } from './pace.js';
+import { rank } from './search.js';
 
 const body = document.body, canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -238,10 +239,11 @@ async function main() {
   setEngine($('engr').value / 100);
   $('engr').oninput = (e) => { setEngine(e.target.value / 100); keep('starhopperEng', e.target.value); };
   // search: every named star and galaxy; Enter flies to the best match, stopping a comfortable distance short
-  // rows: search key, shown name, position, where a fly-to stops, absolute magnitude, kind (0 star, 1 galaxy, 2 planet, 3 nebula or cluster), radius
+  // rows: search key, shown name, position, where a fly-to stops, absolute magnitude, kind (0 star, 1 galaxy, 2 planet, 3 nebula or cluster), radius,
+  // fame for search ties (0 Solar System, 1 a named star or a labelled galaxy, nebula or cluster, otherwise the rest)
   const index = [];
-  gal.names.forEach((n, i) => index.push([n[0].toLowerCase(), n[0], gal.pos(i, 0), gal.pos(i, 1), gal.pos(i, 2), gal.radius(i) * 3.2, gal.absmag(i), 1, gal.radius(i)]));
-  for (let i = 1; i < bodies.count; i++) index.push(bodyRow[i] = [bodies.names[i].toLowerCase(), bodies.names[i], bodies.pos(i, 0), bodies.pos(i, 1), bodies.pos(i, 2), bodies.radius(i) * 4, -99, 2, bodies.radius(i)]);
+  gal.names.forEach((n, i) => index.push([n[0].toLowerCase(), n[0], gal.pos(i, 0), gal.pos(i, 1), gal.pos(i, 2), gal.radius(i) * 3.2, gal.absmag(i), 1, gal.radius(i), n[1] ? 1 : 2]));
+  for (let i = 1; i < bodies.count; i++) index.push(bodyRow[i] = [bodies.names[i].toLowerCase(), bodies.names[i], bodies.pos(i, 0), bodies.pos(i, 1), bodies.pos(i, 2), bodies.radius(i) * 4, -99, 2, bodies.radius(i), 0]);
   // target whatever lies closest to a view ray (unit vector), among the things bright enough to be on screen
   let curMag = 6, curGal = 12;
   function pick(dx, dy, dz, keep = false) {
@@ -265,25 +267,10 @@ async function main() {
     if ($('info').classList.contains('on')) queueMicrotask(() => showInfo(true));   // the card follows the target
     $('htr').hidden = false; $('tb').classList.add('on'); $('tbn').textContent = r[1]; flash(r[1]);
   }
-  // Search: the best few matches are listed as you type. Exact names first, then names that start with what was
-  // typed, then a word in the name that does, then anywhere in it, then the letters in order with gaps (a typo's
-  // worth of slack). Picking one makes it the target; its Fly button, or Enter, goes there.
+  // Search: the best few matches are listed as you type, ranked in search.js (how close the name is, then how
+  // well known the thing is). Picking one makes it the target; its Fly button, or Enter, goes there.
   const KIND = ['star', 'galaxy', 'Solar System', 'nebula or cluster', 'planet of another star'];
-  function search(text, max = 7) {
-    const q = text.trim().toLowerCase().replace(/^m(\d)/, 'm $1').replace(/^ngc(\d)/, 'ngc $1').replace(/^ic(\d)/, 'ic $1'); if (!q) return [];
-    const hits = [], seen = new Set();
-    for (const r of index) {
-      const n = r[0]; let sc = -1;
-      if (n === q) sc = 0; else if (n.startsWith(q)) sc = 1 + n.length / 1000;
-      else { const at = n.indexOf(q); if (at > 0) sc = (n[at - 1] === ' ' ? 2 : 3) + n.length / 1000; }
-      if (sc < 0 && q.length >= 3 && n.length < 40) { let k = 0, gaps = 0, last = -1; for (let c = 0; c < n.length && k < q.length; c++) if (n[c] === q[k]) { if (last >= 0) gaps += c - last - 1; last = c; k++; } if (k === q.length && gaps <= 3) sc = 4 + gaps / 10 + n.length / 1000; }
-      if (sc >= 0) hits.push([sc, r]);
-    }
-    hits.sort((a, b) => a[0] - b[0]);
-    const out = [];
-    for (const [, r] of hits) { const key = r[1] + r[2]; if (seen.has(key)) continue; seen.add(key); out.push(r); if (out.length >= max) break; }
-    return out;
-  }
+  const search = (text, max = 7) => rank(index, text, max);
   let sugHits = [];
   const flyHit = (r) => { setTarget(r); launch(); flyRow(r); state.snapSoon = 0; };
   // the clear button shows only while there is text; closing the list leaves the text, clearing takes both
@@ -506,10 +493,10 @@ async function main() {
       if (np) labels.add(c.name, 'con', cx / n * 60, cy / n * 60, cz / n * 60, NaN, Infinity, 0, 3.5);
     }
     for (const s of names.stars) if (s[0]) labels.add(s[0] === 'Sol' ? 'Sun' : s[0], 'star', s[2], s[3], s[4], s[5]);
-    for (const s of names.stars) { if (s[0]) index.push([s[0].toLowerCase(), s[0], s[2], s[3], s[4], 0.0004, s[5], 0, 0]); if (s[1]) index.push([s[1].toLowerCase(), s[0] || s[1], s[2], s[3], s[4], 0.0004, s[5], 0, 0]); }
+    for (const s of names.stars) { const fame = s[0] === 'Sol' ? 0 : s[0] ? 1 : 2; if (s[0]) index.push([s[0].toLowerCase(), s[0], s[2], s[3], s[4], 0.0004, s[5], 0, 0, fame]); if (s[1]) index.push([s[1].toLowerCase(), s[0] || s[1], s[2], s[3], s[4], 0.0004, s[5], 0, 0, fame]); }
     deep = dp; deep.seat(gal); markers = initMarkers(gpu, globalsBuf, exo.hosts);
     for (let i = 0; i < deep.count; i++) if (deep.labelled(i)) labels.add(deep.name(i), 'deep', deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.absmag(i) + 2, Infinity, deep.radius(i) * 1.2, 0, deep.radius(i));
-    for (let i = 0; i < deep.count; i++) index.push([deep.name(i).toLowerCase(), deep.name(i), deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.radius(i) * 2.6, deep.absmag(i), 3, deep.radius(i)]);
+    for (let i = 0; i < deep.count; i++) index.push([deep.name(i).toLowerCase(), deep.name(i), deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.radius(i) * 2.6, deep.absmag(i), 3, deep.radius(i), deep.labelled(i) ? 1 : 2]);
     // (a few hosts are filed under another name than their planets carry, Kepler-90 under KOI-351: both are searchable)
     exoMethods = exo.methods || [];
     // a fly-to stops where the whole system is in view: three times its widest orbit out (83 AU if no orbit is known)
