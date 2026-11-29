@@ -13,7 +13,11 @@ const BELLS = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];   // the major pentatonic, tw
 const ROOT = [110, 82.41, 65.41, 49, 36.71];
 
 function build(c) {
-  ctx = c || new (window.AudioContext || window.webkitAudioContext)(); drone = []; shimmer = [];
+  // 'playback': ask for a deep output buffer. The default ('interactive') keeps it as shallow as it can, for
+  // instruments that must answer a key press at once; the price is that the sound skips whenever the machine is
+  // busy for a moment, as it is here with a GPU at work. Nothing in this sound needs to be on time to the
+  // millisecond.
+  ctx = c || new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' }); drone = []; shimmer = [];
   master = ctx.createGain(); master.gain.value = 0;
   // a little space: two feedback delays into the output
   const wet = ctx.createGain(); wet.gain.value = 0.35;
