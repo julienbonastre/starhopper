@@ -97,7 +97,7 @@ Every source, with its licence and credit, is listed in the app under "Data and 
 ### Procedural, and hidden by `P`
 
 - The **shapes of galaxies** (spiral, barred, elliptical or irregular from the catalogued type, size and tilt) and of nebulae.
-- The **Milky Way's diffuse light and dust**, and individual "fill" stars where the catalogue is incomplete. From inside a galaxy, part of that light is drawn as star grain: faint dots standing for stars too faint to list. None is a catalogued star.
+- The **Milky Way's diffuse light and dust**, and individual "fill" stars where the catalogue is incomplete. From inside a galaxy's disc, part of that light is drawn as star grain: faint dots standing for stars too faint to list. None is a catalogued star.
 - **Galaxies beyond the survey** and behind the plane of the Milky Way: a statistical continuation of the web. They thin out with distance, since looking far is looking back, and stop at the first galaxies, 33 billion light years away. From there to the wall the map is dark.
 - The **glow of the cosmic web**: the survey's galaxies counted into a density grid and drawn as faint light.
 - **Exoplanets as spheres**: the size, orbit radius and period are measured. Where each planet is on its orbit today, the tilt of the orbits and the three flat tints are made up: nobody has seen these worlds.
@@ -122,7 +122,7 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 
 - The map ends at the cosmic microwave background, 45.2 billion light years away (redshift 1089, Planck 2018 cosmology). Everything is plotted where it is now; past 330 million light years the panel also gives the redshift of where you are and how long ago the light we see from there set out.
 - Between the survey (870 million light years) and the wall nothing measured is drawn: only the procedural fill.
-- The wall is the microwave background as seen from the Earth. Every place in the universe has its own, so flying up to ours is a convention of this map. The flight stops at 94% of the way, where the picture still reads as a wall.
+- The wall is the microwave background as seen from the Earth. Every place in the universe has its own, so flying up to ours is a convention of this map. It is kept dim and appears only from 20 billion light years out, once the galaxies have thinned to almost none. The flight stops at 94% of the way, where the picture still reads as a wall.
 
 ### Solar System and exoplanets
 
