@@ -72,7 +72,7 @@ async function main() {
   let deep = { count: 0, near: { id: -1, edge: Infinity }, update() {}, draw() {}, hasBig: () => false }, markers = { count: 0, update() {}, draw() {} };
   // the planets are placed for today's date (?jd= pins it, for repeatable renders)
   const jd = +(params.get('jd') || 0) || jdNow();
-  const bodies = initBodies(gpu, globalsBuf, base, jd, gal.noise, LEVEL === 0 ? 0 : 2048);
+  const bodies = initBodies(gpu, globalsBuf, base, jd, gal.noise, LEVEL === 0 ? 0 : 2048, LEVEL);
 
   const state = { frozen: false, shot: null, snap: 1, frames: 0, skip: {} };   // skip: passes left out, for profiling
   // ?off=stars,fill,... leaves passes out, to read what each costs off the total where the GPU cannot time its passes.
@@ -464,7 +464,7 @@ async function main() {
 
   const fmtDist = (pc) => {
     const au = pc * PC_AU, ly = pc * PC_LY;
-    if (au < 0.1) return (au * 149597870.7).toFixed(0) + ' km';
+    if (au < 0.1) { const km = au * 149597870.7; return km < 3 ? (km * 1000).toFixed(0) + ' m' : km.toFixed(0) + ' km'; }
     if (au < 2000) return au.toFixed(au < 10 ? 2 : 0) + ' AU';
     if (ly < 1000) return ly.toFixed(ly < 10 ? 2 : 1) + ' ly';
     if (ly < 1e6) return (ly / 1e3).toFixed(ly < 1e4 ? 2 : 1) + ' kly';
@@ -557,7 +557,7 @@ async function main() {
     if (deep.near.id >= 0) ctx = Math.min(ctx, Math.max(deep.near.edge, deep.radius(deep.near.id) * 0.15));
     flight.context = Math.min(ctx, 3e8);
     const bn = bodies.near;
-    if (bn.id >= 0) flight.context = Math.min(flight.context, Math.max(bn.alt, bodies.radius(bn.id) * 0.02));
+    if (bn.id >= 0) flight.context = Math.min(flight.context, Math.max(bn.alt, bodies.radius(bn.id) * 0.02), bn.ring);   // rings are a thing to ease in to as well
     tick(now);   // the clock first, so that the flight, the lock and the picture all use this frame's positions
     // Lock: the camera keeps facing the target, and its range changes only while thrust toward or away from it is on,
     // so thrust sideways or up and down carries it around the target in a circle.
@@ -786,7 +786,7 @@ async function main() {
       // far enough out that distance is also time: the redshift of this place as seen from the Earth, and how long
       // ago the light we see from here set out (the map puts things where they are now)
       const zHere = fromSol > 1e8 ? redshiftAt(fromSol) : 0;
-      $('hn').textContent = bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : zHere > 0 ? 'redshift ' + (zHere < 10 ? zHere.toFixed(2) : zHere.toFixed(0)) + '  \u00b7  ' + lookback(zHere).toFixed(lookback(zHere) < 10 ? 2 : 1) + ' Gyr ago' : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
+      $('hn').textContent = bn.ring < bn.alt ? bodies.names[bn.id] + "'s rings  " + fmtDist(bn.ringAlt) : bn.alt < 2e-6 ? bodies.names[bn.id] + '  ' + fmtDist(bn.alt) : n.dist < 30 ? fmtDist(n.dist) : zHere > 0 ? 'redshift ' + (zHere < 10 ? zHere.toFixed(2) : zHere.toFixed(0)) + '  \u00b7  ' + lookback(zHere).toFixed(lookback(zHere) < 10 ? 2 : 1) + ' Gyr ago' : gn.id >= 0 ? gal.names[gn.id][0] + '  ' + fmtDist(gn.dist) : '';
       if (show.sound) updateSound(Math.max(0, Math.min(1, flight.speed / Math.max(flight.context, 1e-12) / 6)), fromSol < 0.01 ? 0 : fromSol < 1500 ? 1 : fromMW < 60000 ? 2 : fromMW < 1.6e6 ? 3 : 4, Math.max(0, Math.min(1, 1 - Math.log10(Math.max(stars.near.dist, 1e-6) / 1e-4) / 4)));
       if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; }
       if (showPerf) {
@@ -805,7 +805,7 @@ async function main() {
   const vertCount = () => {
     const sk = state.skip, g = gal.stats();
     verts.stars = sk.stars ? 0 : 4 * stars.stats().seen; verts.far = sk.galPts ? 0 : 4 * galPts.stats().seen; verts.fill = sk.gal || sk.fill ? 0 : 4 * g.fill;
-    verts.rest = 4 * ((sk.gal || sk.imp ? 0 : g.imp) + (sk.beyond ? 0 : beyond.drawn()) + (sk.qso ? 0 : qso.drawn()));
+    verts.rest = 4 * ((sk.gal || sk.imp ? 0 : g.imp) + (sk.beyond ? 0 : beyond.drawn()) + (sk.qso ? 0 : qso.drawn()) + (sk.bodies ? 0 : bodies.chunks()));
     verts.total = verts.stars + verts.far + verts.fill + verts.rest;
     return verts;
   };

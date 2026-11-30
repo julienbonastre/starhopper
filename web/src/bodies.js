@@ -7,13 +7,14 @@ import { GLOBALS, HDR } from './gpu.js';
 import { cam, PC_AU } from './camera.js';
 import { GLOW_CAP, SIGMA_MIN, SLOPE, REACH, FADE0, FADE1, END0, END1, NEAR0, NEAR1 } from './planet-lod.js';
 import { SUN, PLANETS, MOON, planetPos, moonPos, bodyFrame } from './solar.js';
+import { ringWgsl, R_KM, SHADOW_FLOOR, FLIGHT_FLOOR_M, ringDistance, ringContext, initRingParticles } from './rings.js';
 
 const KM_PC = 1 / 3.0856775814913673e13;
 // geometric albedos (visual): how much sunlight each planet sends back at full phase
 const ALBEDO = [0.142, 0.689, 0.434, 0.170, 0.538, 0.499, 0.488, 0.442, 0.12];   // the planets, then the Moon
 const L_SUN = Math.pow(10, -0.4 * 4.83) * 100;     // the Sun in the star shader's units (absolute magnitude 4.83)
 
-const SHADER = /*wgsl*/`
+const shader = (q) => /*wgsl*/`
 ${GLOBALS}
 @group(0) @binding(1) var earthTex: texture_2d<f32>;
 @group(0) @binding(2) var earthSmp: sampler;
@@ -30,7 +31,7 @@ struct VO {
   @location(3) @interpolate(flat) sun: vec4f,      // unit vector to the Sun, prime meridian angle
   @location(4) @interpolate(flat) ring: vec4f,     // north pole, ring inner radius (body radii); outer in psf.z
   @location(5) @interpolate(flat) psf: vec4f,      // point tier: peak, sigma; ring outer radius; sphere weight
-  @location(6) @interpolate(flat) mapped: f32,     // 1 once the body's map has arrived
+  @location(6) @interpolate(flat) mp: vec3f,       // 1 once the body's map has arrived; the ring plane's offset from the camera along the pole (body radii, exact); the window of ring chunks in cells, 0 when none are drawn
 }
 @vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) c: vec4f, @location(1) col: vec4f, @location(2) sun: vec4f, @location(3) ring: vec4f, @location(4) ex: vec4f) -> VO {
   var o: VO;
@@ -53,7 +54,7 @@ struct VO {
   // the glow keeps the brightness it had far away, so that its visible edge does not retreat as its soft skirt narrows
   let peak = min(e / (6.2831853 * sg0 * sg0), 2.6);
   let p = project(c.xyz);
-  o.c = c; o.col = vec4f(col.rgb, rpx); o.sun = sun; o.ring = ring; o.psf = vec4f(peak, sigma, ex.y, w); o.mapped = ex.z;
+  o.c = c; o.col = vec4f(col.rgb, rpx); o.sun = sun; o.ring = ring; o.psf = vec4f(peak, sigma, ex.y, w); o.mp = vec3f(ex.z, ex.w, col.a);
   if ((peak * (1.0 - smoothstep(${END0}, ${END1}, q)) < 0.0035 && w <= 0.0) || (p.z > 1.0 && sinA < 0.2)) { o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
   if (sinA > 0.2) { o.pos = vec4f(corner, 0.5, 1.0); o.uv = corner * G.viewport; return o; }   // looming: cover the view
   // room for the limb glow or rings, and for the stretch of a sphere's outline toward the edge of a wide view
@@ -65,32 +66,7 @@ struct VO {
   o.uv = corner * half;
   return o;
 }
-fn hash1(x: f32) -> f32 { return fract(sin(x * 127.1) * 43758.5453); }
-fn vn1(x: f32) -> f32 { let i = floor(x); return mix(hash1(i), hash1(i + 1.0), smoothstep(0.0, 1.0, x - i)); }
-// A band between two radii (km) with edges softened over w km, so it stays smooth when a pixel spans many kilometres.
-fn band(r: f32, a: f32, b: f32, w: f32) -> f32 { return smoothstep(a - w, a + w, r) - smoothstep(b - w, b + w, r); }
-// Saturn's rings from the real radii (km): C ring faint, B ring bright and nearly opaque, the Cassini Division, the A ring
-// with the Encke gap and the Keeler gap at its edge. r in planet radii, fw the footprint of a pixel in planet radii.
-// Returns albedo colour (rgb) and opacity (a); ringlets are noise that fades out as they shrink below a pixel.
-fn ringProf(r: f32, fw: f32) -> vec4f {
-  let km = r * 58232.0; let fk = fw * 58232.0; let w = max(fk * 0.7, 12.0);
-  let fine = 1.0 / (1.0 + fk / 250.0);
-  let rl = (vn1(km / 330.0) - 0.5) * 0.9 + (vn1(km / 71.0 + 13.0) - 0.5) * 0.6 + (hash1(floor(km / 28.0)) - 0.5) * 0.35;
-  let c = band(km, 74658.0, 92000.0, w);
-  let b = band(km, 92000.0, 117580.0, w);
-  let cd = band(km, 117580.0, 122170.0, w);
-  let a = band(km, 122170.0, 136775.0, w);
-  var al = c * (0.07 + 0.09 * smoothstep(80000.0, 92000.0, km)) * (1.0 + 1.2 * rl * fine);
-  al += b * (0.55 + 0.42 * smoothstep(92000.0, 101000.0, km) - 0.12 * smoothstep(112000.0, 117580.0, km)) * (1.0 + 0.22 * rl * fine);
-  al += cd * (0.05 + 0.2 * exp(-pow((km - 119900.0) / 500.0, 2.0)) + 0.08 * smoothstep(0.0, 1.0, 1.0 - abs(km - 118000.0) / 250.0)) * (1.0 + 0.8 * rl * fine);
-  let gap = band(km, 133423.0, 133745.0, w) + band(km, 136480.0, 136530.0, w);
-  al += a * 0.58 * (1.0 - 0.93 * clamp(gap, 0.0, 1.0)) * (1.0 + 0.5 * rl * fine) * (1.0 - 0.25 * smoothstep(130000.0, 122170.0, km));
-  al = clamp(al, 0.0, 1.0);
-  // colour: the C ring is dusky grey, the B ring warm and bright, the A ring a little cooler
-  let cc = vec3f(0.52, 0.47, 0.42) * 0.8; let bc = vec3f(0.86, 0.75, 0.58); let ac = vec3f(0.78, 0.71, 0.60);
-  let col = mix(mix(cc, bc, smoothstep(88000.0, 96000.0, km)), ac, smoothstep(116000.0, 123000.0, km)) * (1.0 + 0.12 * rl * fine);
-  return vec4f(col, al);
-}
+${ringWgsl(q)}
 // Ringshine: the light the rings throw onto the globe's night side. Two bands of the rings (B, and A; the faint C ring adds
 // about 3 percent) at their mean radius r and width dr in planet radii are summed round their circle at angles measured from
 // the point's own meridian (so the sampling never ripples with longitude, and the near side is sampled finest). Each element
@@ -211,7 +187,7 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
         let ground = mix(t * 1.12 * eg * (1.0 - 0.45 * shade), vec3f(0.93, 0.95, 1.0) * (0.86 + 0.28 * vnoise(cp * 14.0 + 3.0)), cover);
         body = (ground * max(lit, 0.0) + vec3f(1.0, 0.95, 0.85) * glint) * day;
         body = mix(body, sky * max(lit, 0.0) * 0.9, 0.09) + sky * air * 0.55 * smoothstep(-0.12, 0.15, lit);
-      } else if (i.mapped > 0.5) {
+      } else if (i.mp.x > 0.5) {
         // a mapped body. The maps are pictures exposed for the page, so each is scaled to its body's brightness.
         let grain = 1.0 + ((vnoise(e * 310.0) - 0.5) * 0.2 + (vnoise(e * 1270.0) - 0.5) * 0.12) * near;
         if (kind == 3.0) {
@@ -242,7 +218,7 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
       // ringshine on the dark side of a ringed planet, tinted by its own surface; gone where the Sun lights the ground
       if (i.psf.z > 0.0 && lit < 0.12) {
         let rs = ringshine(n, l, i.ring.xyz) * (1.0 - smoothstep(-0.05, 0.12, lit));
-        body += select(i.col.rgb * 1.7, t * 1.9, i.mapped > 0.5) * rs * (0.3 + 0.7 * mu);
+        body += select(i.col.rgb * 1.7, t * 1.9, i.mp.x > 0.5) * rs * (0.3 + 0.7 * mu);
       }
       // soften the limb over a pixel, so that a small disc is round and not a few square steps
       let ew = max(0.5, 1.7 * i.psf.y); cover = smoothstep(-ew, ew, (1.0 - sqrt(p2)) * i.col.a); body *= cover;
@@ -260,7 +236,9 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
       let pole = i.ring.xyz;
       let dn = dot(d, pole);
       if (abs(dn) > 1e-5) {
-        let t = dot(c, pole) / dn;
+        // (the plane's offset comes from the CPU in double precision: metres from the plane, single precision in body radii
+        // would not know which side of it the camera is on)
+        let t = i.mp.y / dn;
         let hit = d * t - c; let rr = length(hit);
         let front = t > 0.0 && (cover == 0.0 || t < b - sqrt(max(1.0 - p2, 0.0)));
         let fw = t * 2.0 / (G.focal * G.viewport.y) / max(abs(dn), 0.05);
@@ -268,25 +246,24 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
         let edge = clamp((rr - i.ring.w) / fw + 0.5, 0.0, 1.0) * clamp((i.psf.z - rr) / fw + 0.5, 0.0, 1.0);
         if (front && edge > 0.0) {
           var pr = ringProf(rr, fw); pr.a *= edge;
+          // close by, part of the ring is drawn as chunks of ice (rings.js): the sheet keeps the opacity they have not taken
+          var al = pr.a; var deep = 1.0;
+          if (i.mp.z > 0.0) { let tp = ringChunkT(al, t * ${R_KM * 1000}.0, i.mp.z); al = ringResidual(al, tp); deep = ringDeep(tp); }
           // opacity grows as the ray crosses the ring more obliquely: 1 - exp(-tau / cos), so a slanted view of the A ring
           // hides more of the sky behind it. Shadow takes away the ring's light below, never its opacity.
-          let dens = 1.0 - pow(1.0 - min(pr.a, 0.999), 1.0 / max(abs(dn), 0.18));
-          // the planet's shadow: the globe is an oblate ellipsoid (flattening 0.098); the ring plane cuts the shadow cylinder
-          // in an ellipse, and the edge is a smoothstep one pixel wide, so it does not stair-step
-          let k = 1.0 / 0.902 - 1.0;
-          let lq = l + i.ring.xyz * (k * dot(l, i.ring.xyz));
-          let sd = length(cross(hit, lq)) / length(lq);
-          let facing = select(0.0, 1.0, dot(hit, l) < 0.0);
-          // penumbra: the Sun is 3.4 arcminutes across at Saturn (0.001 rad), so the edge widens with distance from the globe
-          let pw = max(fw, 0.0011 * abs(dot(hit, l)) + 0.002);
-          let shade = 1.0 - facing * (1.0 - smoothstep(1.0 - pw, 1.0 + pw, sd));
+          let dens = 1.0 - pow(1.0 - min(al, 0.999), 1.0 / max(abs(dn), 0.18));
+          // the planet's shadow, soft-edged (ringShade)
+          let shade = ringShade(hit, l, pole, fw);
           // lit from the camera's side: reflection. From the far side: only light that gets through, so the thin rings
           // glow and the dense B ring goes dark
           let ls = dot(l, pole); let cs = dot(-d, pole);
           let same = ls * cs > 0.0;
           let refl = 0.25 + 0.75 * abs(ls);
           let trans = (0.06 + 1.1 * pr.a * (1.0 - pr.a)) * (0.25 + 0.75 * abs(ls));
-          let rc = pr.rgb * 2.0 * select(trans, refl, same) * shade;
+          // In the planet's shadow the ring is not black: sunlight bent and scattered through the planet's limb, the
+          // night side glowing in ringshine and the sunlit rest of the rings all reach it. Together that is of the order
+          // of a hundredth of full sunlight; it is drawn at ${SHADOW_FLOOR} of the lit face so that a phone screen shows it.
+          let rc = pr.rgb * 2.0 * (select(trans, refl, same) * shade + ${SHADOW_FLOOR} * refl * (1.0 - shade)) * deep;
           body = mix(body, rc, dens); cover = max(cover, dens);
         }
       }
@@ -304,7 +281,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO { var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o; }
 @fragment fn fs(i: VO) -> @location(0) vec4f { return textureSampleLevel(src, smp, i.uv, 0.0); }`;
 
-export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0) {
+export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level = 0) {
   const { device, queue } = gpu;
   const BODY = [SUN, ...PLANETS, MOON], NB = BODY.length, F = 20, EARTH = 3, LUNA = NB - 1;
   // heliocentric positions, and which way each body faces (north pole and prime meridian angle), for a date
@@ -329,7 +306,7 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0) {
   }
   const names = BODY.map((p) => p.name);
 
-  const module = device.createShaderModule({ code: SHADER });
+  const module = device.createShaderModule({ code: shader(level) });
   const layout = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
     { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
@@ -377,11 +354,16 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0) {
   const out = new Float32Array(NB * F), buf = device.createBuffer({ size: out.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   const order = new Int32Array(NB), dist = new Float64Array(NB), slot = new Int32Array(NB);
   // nearest body: altitude above its surface (pc), for the flight model and the HUD
-  const near = { id: -1, alt: Infinity, dist: Infinity };
+  // ring: what the flight eases in to near a ring (pc): the distance to the ring material when that is close, never
+  // below a floor, and Infinity away from the rings; ringAlt: the plain distance to the ring material, for the HUD
+  const near = { id: -1, alt: Infinity, dist: Infinity, ring: Infinity, ringAlt: Infinity };
   let live = 0;
+  // the rings seen from close by: chunks of ice (rings.js)
+  const chunks = initRingParticles(gpu, globalsBuf, level), relKm = new Float64Array(3), poleV = new Float64Array(3), sunV = new Float64Array(3);
+  let chunky = false;
 
   function update() {
-    near.alt = Infinity; near.id = -1;
+    near.alt = Infinity; near.id = -1; near.ring = near.ringAlt = Infinity; chunky = false;
     for (let i = 0; i < NB; i++) {
       const dx = pos[i * 3] - cam.p[0], dy = pos[i * 3 + 1] - cam.p[1], dz = pos[i * 3 + 2] - cam.p[2];
       dist[i] = Math.sqrt(dx * dx + dy * dy + dz * dz); order[i] = i;
@@ -416,6 +398,18 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0) {
         lum = L_SUN * ALBEDO[i - 1] * (R / ds) * (R / ds) * phase / (d * d);
       }
       out[o + 16] = lum; out[o + 17] = P.ring ? P.ring.outer / P.radius : 0; out[o + 18] = mapped[i]; out[o + 19] = 0;
+      if (P.ring) {
+        // where the camera is against the ring plane, in double precision: height above it, distance from the axis
+        let h = 0;
+        for (let a = 0; a < 3; a++) { relKm[a] = (cam.p[a] - pos[i * 3 + a]) / KM_PC; poleV[a] = frame[i * 4 + a]; h += relKm[a] * poleV[a]; }
+        sunV[0] = lx; sunV[1] = ly; sunV[2] = lz;
+        const rho = Math.sqrt(Math.max(d / KM_PC * (d / KM_PC) - h * h, 0));
+        const rd = ringDistance(rho, h, P.ring.inner, P.ring.outer);
+        near.ringAlt = rd * KM_PC; near.ring = Math.max(ringContext(rd, P.ring.outer), FLIGHT_FLOOR_M * 1e-3) * KM_PC;
+        out[o + 19] = -h / P.radius;
+        out[o + 7] = chunks.update(relKm, poleV, sunV, P.ring.inner, P.ring.outer);
+        chunky = out[o + 7] > 0;
+      }
       slot[live] = i;
       live++;
     }
@@ -434,6 +428,7 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0) {
     if (!live) return;
     pass.setPipeline(pipeline); pass.setVertexBuffer(0, buf);
     for (let k = 0; k < live; k++) { pass.setBindGroup(0, binds[slot[k]]); pass.draw(4, 1, 0, k); }
+    if (chunky) chunks.draw(pass);   // always nearer than any body: they are only drawn within a few kilometres
   }
 
   // Where the flight begins: a few hundred kilometres up over whichever well-known stretch of coast is in the
@@ -472,5 +467,5 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0) {
     const R = radius[EARTH] * 1.6, p = [pos[e] + v[0] * R, pos[e + 1] + v[1] * R, pos[e + 2] + v[2] * R];
     return { p, at: [p[0] + v[0], p[1] + v[1], p[2] + v[2]], up: [0, 0, 1] };
   }
-  return { update, draw, near, setTime, launch, night, hides, names, count: NB, pos: (i, a) => pos[i * 3 + a], radius: (i) => radius[i], AU: 1 / PC_AU };
+  return { update, draw, near, chunks: () => (chunky ? chunks.drawn() : 0), setTime, launch, night, hides, names, count: NB, pos: (i, a) => pos[i * 3 + a], radius: (i) => radius[i], AU: 1 / PC_AU };
 }
