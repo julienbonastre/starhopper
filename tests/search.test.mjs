@@ -1,0 +1,56 @@
+// Search ranking: how close the name is to what was typed, then how well known the thing is.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { rank } from '../web/src/search.js';
+
+// rows as the page builds them: key, shown name, position, stop, magnitude, kind, radius, fame (0 Solar System, 1 famous, 2 or missing the rest)
+let at = 0;
+const row = (name, fame, key = name) => { const r = [key.toLowerCase(), name, ++at, 0, 0, 0, 0, 0, 0]; if (fame !== undefined) r.push(fame); return r; };
+const names = (index, q, max) => rank(index, q, max).map((r) => r[1]);
+
+test('"ert": the Earth, one letter skipped, comes before stars that hold the letters mid-word', () => {
+  const index = [row('Chertan', 1), row('Libertas', 1), row('Gorgonea Tertia', 1), row('Earth', 0), row('Robertson 4', 2)];
+  assert.deepEqual(names(index, 'ert'), ['Earth', 'Chertan', 'Libertas', 'Gorgonea Tertia', 'Robertson 4']);
+  // without the fame column the older order stands: the letters together beat the letters with a gap
+  const plain = index.map((r) => r.slice(0, 9));
+  assert.deepEqual(names(plain, 'ert').slice(0, 2), ['Chertan', 'Libertas']);
+  assert.equal(names(plain, 'ert').at(-1), 'Earth');
+});
+
+test('among names that start with what was typed, the Solar System, then the famous, then the rest', () => {
+  const index = [row('Merak', 1), row('Mer', 2, 'merx'), row('Mercury', 0), row('Merga', 1), row('Mer 5', 2)];
+  assert.deepEqual(names(index, 'mer'), ['Mercury', 'Merak', 'Merga', 'Mer', 'Mer 5']);
+});
+
+test('an exact name and a start of a name of something obscure still beat a looser match of something famous', () => {
+  const index = [row('Earth', 0), row('Chertan', 1), row('Ert', 2), row('Ertix 12', 2), row('Gorgonea Ertia', 1)];
+  assert.deepEqual(names(index, 'ert'), ['Ert', 'Ertix 12', 'Gorgonea Ertia', 'Earth', 'Chertan']);
+  // a word that starts with it beats the Earth too, however obscure
+  assert.deepEqual(names([row('Earth', 0), row('NGC Ertan', 2)], 'ert'), ['NGC Ertan', 'Earth']);
+});
+
+test('fame does not reach past one skipped letter: wider gaps stay behind the letters together', () => {
+  // "sun" is in Saturn only with three letters skipped; Sansuna holds it whole
+  const index = [row('Saturn', 0), row('Sansuna', 1), row('Kalasungsang', 2)];
+  assert.deepEqual(names(index, 'sun'), ['Sansuna', 'Kalasungsang', 'Saturn']);
+});
+
+test('the order is the same however often it is asked, and level matches keep the index order', () => {
+  // the same length, the same fame, the same kind of match: brightest first, as the index lists them
+  const index = [row('Rigel', 1, 'bet ori'), row('Hadar', 1, 'bet cen'), row('Mirzam', 1, 'bet cma'), row('Bet Xyz', 2), row('Earth', 0)];
+  const first = names(index, 'bet');
+  assert.deepEqual(first, ['Rigel', 'Hadar', 'Mirzam', 'Bet Xyz']);
+  for (let k = 0; k < 5; k++) assert.deepEqual(names(index, 'bet'), first);
+  assert.deepEqual(names(index, ' BET '), first);
+  assert.deepEqual(names(index, 'bet', 2), first.slice(0, 2));
+});
+
+test('what was there before still holds: Messier and NGC numbers without the space, one row per object, nothing for nothing', () => {
+  const m4 = row('M 4', 1), index = [row('M 49', 1), row('M 41', 1), m4, row('NGC 10', 2), row('NGC 1', 2)];
+  index.push([...m4]); index.at(-1)[0] = 'ngc 6121';   // a second key for the same object
+  assert.deepEqual(names(index, 'm4'), ['M 4', 'M 49', 'M 41']);
+  assert.deepEqual(names(index, 'ngc1'), ['NGC 1', 'NGC 10', 'M 4']);   // the exact name, the start of one, then "ngc 6121" with a letter skipped
+  assert.deepEqual(names(index, 'ngc'), ['M 4', 'NGC 1', 'NGC 10']);    // all three start with it: the Messier object is the famous one
+  assert.deepEqual(names(index, '   '), []);
+  assert.deepEqual(names(index, 'zzz'), []);
+});
