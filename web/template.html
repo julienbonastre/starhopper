@@ -101,8 +101,10 @@ body.fly #info.on { display: block; }
 @media (pointer: coarse) {
   #hud { right: 68px; min-width: 0; max-width: min(240px, calc(100vw - 572px)); }
   #hud div { display: flex; }
-  #hud b { flex: none; min-width: 7em; margin-right: .4em; letter-spacing: .05em; }
+  #hud b { flex: none; min-width: 7em; margin-right: .8em; letter-spacing: .05em; }
   #hud span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #hud div[hidden] { display: none; }   /* the rule above would otherwise show the rows main.js hides */
+  #hqr span { white-space: normal; overflow: visible; text-overflow: clip; }   /* the quasar note wraps rather than being cut */
   #msg { left: 130px; right: 80px; top: auto; bottom: 64px; font-size: 11px; letter-spacing: .2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #perf { left: 330px; right: 80px; bottom: 100px; max-height: 70px; overflow: auto; white-space: pre-wrap; font-size: 7px; pointer-events: auto; touch-action: pan-y; }
   body #tb { max-width: calc(100vw - 260px); }

@@ -36,6 +36,16 @@ const measure = (page) => page.evaluate((SEL) => {
     const cx = b.left + b.width / 2, cy = b.top + b.height / 2;
     if (![-19, 19].every((d) => document.elementFromPoint(cx, cy + d) === e)) out.hits.push(e.id);
   }
+  // a hidden HUD row must take no room
+  out.hiddenRows = [...document.querySelectorAll('#hud > div[hidden]')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.id);
+  // the quasar note, forced visible: wrapped, not cut off by the panel
+  const q = document.getElementById('hqr');
+  if (q) {
+    const was = q.hidden; q.hidden = false;
+    const sp = q.querySelector('span');
+    out.quasarCut = sp.scrollWidth > sp.clientWidth + 1 || q.getBoundingClientRect().right > document.getElementById('hud').getBoundingClientRect().right;
+    q.hidden = was;
+  }
   return out;
 }, SEL);
 try {
@@ -61,6 +71,8 @@ try {
       }
       for (const k of ['bar', 'hud', 'info', 'tb']) if (i[k] && (i[k].l < 0 || i[k].r > r.vw || i[k].b > r.vh)) problems.push(k + ' off-screen');
       if (wantInfo && !i.info) problems.push('info card not shown');
+      if (r.hiddenRows.length) problems.push('hidden HUD row takes room: ' + r.hiddenRows.join(' '));
+      if (r.quasarCut) problems.push('quasar note cut off');
       if (r.hits.length) problems.push('touch target under 40px: ' + r.hits.join(' '));
       console.log(`${label} ${state}: ${problems.length ? 'FAIL ' + problems.join(', ') : 'ok'}  ` + keys.map((k) => `${k}[${Math.round(i[k].l)},${Math.round(i[k].t)} ${Math.round(i[k].r)},${Math.round(i[k].b)}]`).join(' '));
       bad += problems.length;
