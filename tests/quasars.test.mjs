@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { quantise, unpack, encode, STEP, QUASAR_SOURCES } from '../pipeline/quasars.mjs';
 import { distanceAt, EDGE } from '../web/src/cosmo.js';
+import { R_GPC, DENSITY, NEAR, DEEP, piles, squeeze } from '../web/src/quasars.js';
 
 test('rows without a usable redshift or position are dropped', () => {
   for (const z of [0, -1, NaN, undefined, 1500]) assert.equal(quantise(10, 10, z), null, `z = ${z}`);
@@ -56,4 +57,28 @@ test('a table whose rows arrive in a different order still gives the same file a
   }
   rmSync('.cache/_order_test.tsv');
   assert.equal(sums[0], sums[1]);
+});
+
+test('the summed light of the layer is bounded on any screen, and untouched where it was already low', () => {
+  // the model's density is the catalogue's: its count over the volume of its footprint (30% of the sky) out to R_GPC
+  const b = readFileSync('data/quasars.bin'), n = b.readUInt32LE(4);
+  const model = DENSITY * 0.305 * 4 * Math.PI / 3 * R_GPC ** 3;
+  assert.ok(Math.abs(model / n - 1) < 0.15, `model holds ${model.toFixed(0)} quasars, the file ${n}`);
+  for (const lim of [NEAR, DEEP]) {
+    let last = 0;
+    for (let p = 0.001; p < 1000; p *= 1.3) {
+      const out = p * squeeze(p, lim);
+      assert.ok(out < lim[1] && out > last, `pile ${p} gives ${out}`); last = out;
+      if (p <= lim[0]) assert.ok(Math.abs(out - p) < 1e-9, 'nothing changes below the knee');
+    }
+  }
+  const px = (css) => 2 / (Math.sqrt(3) * css);   // one CSS pixel at the 60 degree field of view
+  // from 12.3 Gpc out, looking back through the middle of the survey: all of it is beyond 5 Gpc
+  const [n0, d0] = piles(12.3 - R_GPC, 12.3 + R_GPC, px(360)), [, d1] = piles(12.3 - R_GPC, 12.3 + R_GPC, px(1080));
+  assert.equal(n0, 0);
+  assert.ok(d0 > 1 && d0 * squeeze(d0, DEEP) < DEEP[1], `a phone would sum to ${d0.toFixed(2)}: past white, and bounded`);
+  assert.ok(Math.abs(d0 / d1 - 9) < 1e-6, 'the pile goes as the inverse square of the screen height in CSS pixels');
+  // from inside (5 Gpc from the Sun) looking sideways on a desktop: under the knee, so drawn as before
+  const side = Math.sqrt(R_GPC ** 2 - 25), [n2] = piles(0, side, px(1080));
+  assert.ok(n2 < NEAR[0] && squeeze(n2, NEAR) === 1, `near pile ${n2.toFixed(3)}`);
 });
