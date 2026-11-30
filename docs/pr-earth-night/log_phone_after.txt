@@ -1,0 +1,15 @@
+night_full  exposure 32.00  render 1989,918  gpu 4.47 ms
+night_oblique  exposure 9.60  render 1989,918  gpu 4.24 ms
+terminator  exposure 32.00  render 1989,918  gpu 8.41 ms
+low_orbit  exposure 32.00  render 1989,918  gpu 4.94 ms
+day_full  exposure 32.00  render 1989,918  gpu 4.81 ms
+day_start  exposure 32.00  render 1989,918  gpu 4.53 ms
+night_close  exposure 32.00  render 1989,918  gpu 5.63 ms
+half  exposure 32.00  render 1989,918  gpu 4.36 ms
+ring_6r  exposure 32.00  render 1989,918  gpu 4.24 ms
+ring_25r  exposure 32.00  render 1989,918  gpu 4.29 ms
+shadow_sky_earth  exposure 32.00  render 1989,918  gpu 5.97 ms
+shadow_sky_saturn  exposure 32.00  render 1989,918  gpu 6.01 ms
+saturn_lit  exposure 32.00  render 1989,918  gpu 5 ms
+saturn_shadow_on_rings  exposure 32.00  render 1989,918  gpu 4.52 ms
+saturn_night_side  exposure 9.60  render 1989,918  gpu 4.6 ms

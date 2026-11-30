@@ -70,6 +70,14 @@ test('the Earth map is a 2:1 JPEG copied untouched', () => {
   assert.ok(width === 2 * height && width >= 2048 && width <= 8192, `${width} x ${height}`);
 });
 
+test('the Earth night map is a 2:1 JPEG copied untouched, small and pinned', () => {
+  const buf = readFileSync(path.join(data, 'earth-night.jpg')), { width, height } = jpegSize(buf);
+  assert.ok(width === 2 * height && width >= 2048 && width <= 4096, `${width} x ${height}`);
+  assert.ok(buf.length < 1e6, `${buf.length} bytes: the night lights must stay a small download`);
+  assert.match(EARTH_SOURCES.earthNight.sha256, /^[0-9a-f]{64}$/);
+  assert.match(EARTH_SOURCES.earthNight.licence, /Public domain/);
+});
+
 test('every planet and the Moon has a 2:1 map', () => {
   assert.deepEqual(Object.keys(MAP_SOURCES), ['mercury', 'venus', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'moon']);
   for (const body of Object.keys(MAP_SOURCES)) {
