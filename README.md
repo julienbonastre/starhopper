@@ -100,6 +100,7 @@ Every source, with its licence and credit, is listed in the app under "Data and 
 - The **shapes of galaxies** (spiral, barred, elliptical or irregular from the catalogued type, size and tilt) and of nebulae.
 - The **Milky Way's diffuse light and dust**, and individual "fill" stars where the catalogue is incomplete.
 - **Far stars**: the faint points in the band of the Milky Way (and of any galaxy you are inside or close to) that are not in the catalogue. The glow of the band is the light of stars too far and too many to list; a sparse sample of it is drawn as points with a place in the galaxy, so they hold still as you turn, slide past with parallax as you fly, crowd where the glow is bright and are hidden where the model's dust is in front of them. None is a catalogued star, and none is a single star: each stands for a crowd, and is far brighter than any one star at its distance would be on this exposure. They are kept faint (over dark sky none outshines a star of about magnitude 6.5 seen from the Earth), so the measured stars stay the brightest things in the sky. The lowest detail level has none: there the band is glow alone.
+- **The fine structure of a galaxy seen close**: the veins and smoke of dust along the arms, the mottled star clouds, the bright blue knots and the pink ones. None of it is observed, in any galaxy, the Milky Way and Andromeda included. It is one small invented pattern, laid on the plane of every spiral's disc in that galaxy's own arm coordinates, so it follows that galaxy's arms (their number, how tightly they are wound, where they bend), is strongest where the model already puts its dust lanes and its young stars, and has a place in the galaxy: it holds still as you turn and slides with the disc as you fly. It is illustration in keeping with the model, not data: no vein is a real dust lane and no knot a real cluster or nebula. It moves light about and adds none (a frame's display level changes by a percent or two).
 - **Galaxies beyond the survey** and behind the plane of the Milky Way: a statistical continuation of the web. They thin out with distance, since looking far is looking back, and stop at the first galaxies, 33 billion light years away. From there to the wall the map is dark.
 - The **glow of the cosmic web**: the survey's galaxies counted into a 256-cell density grid (2.1 Mpc cells; the count is smoothed less where galaxies are dense, so filaments stay thin, and more where they are sparse) and drawn as faint light only where the density clears a cut-off. It is a rendering of the catalogue's galaxies, nothing is added where there are none.
 - **Exoplanets as spheres**: the size, orbit radius and period are measured. Where each planet is on its orbit today, the tilt of the orbits and the three flat tints are made up: nobody has seen these worlds.
@@ -141,6 +142,11 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 
 - **Irregular galaxies** (Hubble type Irr) have no nucleus: each is drawn as a lopsided, clumpy body (sometimes with a loose bar and a few star-forming knots) placed from the galaxy's own name, so it differs from its neighbours and holds still. Only the two Magellanic Clouds are shaped by hand after the real ones: the Large has an off-centre bar, one ragged arm and 30 Doradus beyond the bar's eastern end; the Small is a bent wedge, brighter at one end. Their orientation on the sky is not the real position angle, and the clumps are schematic, not the real clusters.
 
+- **Fine structure is a flat pattern on a thick disc.** It lies on the disc's mid-plane, so it shows no depth of its own: it is faded out where a disc is seen within some eight degrees of edge-on, where the camera is inside the layer of dust and young stars (so the band of the Milky Way seen from the Sun has none), and within a few disc thicknesses of the plane. Ellipticals, lenticulars and irregulars (the Magellanic Clouds among them) have none.
+- **Every spiral wears the same pattern**, shifted by its seed and stretched to its own arms. Two layers of it at different scales keep a tile from being seen to repeat in one galaxy, but two galaxies side by side are textured from the same 512-pixel square. Its features grow with distance from the centre, as the arms do: twice as coarse at the rim as half way out.
+- **The dust veins are drawn, not simulated.** They are ridges of noise: finer and more evenly spread than real lanes, which gather into a few long ones, and in places they read as fine cracks. The knots are round dots, and take their brightness from the light around them, not from any count of stars.
+- **The lowest detail level** has the coarse layer alone, with a narrower filter: softer close in, and a little more blur where a disc is steeply tilted.
+
 ### Far stars
 
 - **They are a display device, not a model of the galaxy's stars.** Their number is set by what a screen can show (measured from the Sun's place at 1920 x 1080: one to every 45 to 130 pixels in the brightest tenth of the frame, one to every 500 to 900 in the darker half; the same to the CSS pixel at any screen size), their brightness by distance from the camera alone, not by the exposure. Where the galaxy's stars are denser than about half the Sun's neighbourhood the field stops getting denser.
@@ -156,7 +162,7 @@ The card first shows what the catalogue itself says. The Wikipedia summary and p
 
 ### Not verified
 
-- **Visual review**: seven rounds with an independent critic that sees only the renders have not reached the brief's "nothing above minor". Round seven (v0.9.1, 60 renders) found no blockers, 11 majors and 17 minors. Open: galaxies seen close are soft, and a small face-on spiral is a textbook pinwheel; the Magellanic Clouds are smooth ovals; Saturn's rings are flat; the cosmic web's glow is broad crossing bands. No rectangles, seams or banding, and nothing pops between frames. That round also rated the Milky Way's star grain (dots fixed on the sky, since removed) as speckle; the far stars that replaced it have not been before the critic.
+- **Visual review**: seven rounds with an independent critic that sees only the renders have not reached the brief's "nothing above minor". Round seven (v0.9.1, 60 renders) found no blockers, 11 majors and 17 minors. Open: galaxies seen close are soft (the fine structure added since has not been before the critic), and a small face-on spiral is a textbook pinwheel; the Magellanic Clouds are smooth ovals; Saturn's rings are flat; the cosmic web's glow is broad crossing bands. No rectangles, seams or banding, and nothing pops between frames. That round also rated the Milky Way's star grain (dots fixed on the sky, since removed) as speckle; the far stars that replaced it have not been before the critic.
 - **Phones**: the touch controls have been used on a Galaxy S23, but not tested methodically. Its frame has been read off the panel three times; the pacing policy's first version held 60 frames a second on it, at a low render scale. The second version (the volume pass on its own lever) has only been run against a simulation built from that phone's per-pass timings.
 - **Sharing a view** (image plus a link carrying position and heading) is not built.
 
@@ -172,6 +178,7 @@ On a MacBook Pro (M5 Pro, 20 GPU cores), Chrome 158, macOS 26.7, High detail, 30
 - No frame was presented late (0 of 10,849).
 - One GPU sample of 9,953 exceeded 8.3 ms, at the instant the last leg starts. It never delays a frame.
 - JS heap at the end of the run: 42 MB.
+- The fine structure of a galaxy that fills the view (added after this run) takes 0.3 to 0.6 ms of GPU time at this resolution, measured with the layer on against off at four still viewpoints; while no galaxy shows any, nothing. The fly-through's figures did not move by more than they move between two runs of the same build.
 
 ### Holding the frame rate
 
@@ -208,7 +215,7 @@ URL parameters (`H` toggles the panel on a keyboard):
 
 ### Download
 
-- `index.html` is 157 kB (58 kB gzipped) and holds all the code.
+- `index.html` is 212 kB (79 kB gzipped) and holds all the code.
 - Needed before the first frame: about 0.9 MB (the page, the star and galaxy indexes, the detailed galaxies and the first star tile).
 - Streamed afterwards as you fly: star tiles 42 MB in 1,797 files (the view from Earth uses about 14 MB), galaxy tiles 5.6 MB, names, nebulae and exoplanets 0.9 MB, the Earth image 2.3 MB, the Moon and planet maps 3.9 MB (each fetched on the way to its body), the microwave background 1.2 MB (fetched a few billion light years out), the quasars 4.5 MB (fetched some hundreds of megaparsecs out), the galaxy density grid 4.5 MB.
 
