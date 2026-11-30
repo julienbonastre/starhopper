@@ -84,11 +84,11 @@ const WARM = vec3f(0.74, 0.80, 1.0);      // knots: a neutral cool white (no dat
   // (a sample in the dark adds nothing): one look and one sample a turn, for every pixel alike. (Two or three looks
   // a turn make fewer turns, and were slower.) The samples stay on one ladder of depths all the same (jittered from
   // pixel to pixel), whatever was skipped on the way.
-  let top = -log2(W.floor);     // the densest the grid can hold, in doublings of the mean
+  let rise = 2.0 / (-log2(W.floor) - CUT);     // (the grid's densest is 1 / floor times the mean: see the knee below)
   let inv = 2.0 / select(d, vec3f(1e-6), abs(d) < vec3f(1e-6));
   let ahead = step(vec3f(0.0), d);
   let first = t0 + ign(i.pos.xy) * STEP;
-  var acc = vec3f(0.0);
+  var acc = vec2f(0.0);      // the light, and the share of it that is the knots' colour
   var t = first;
   for (var it = 0; it < 96 && t < t1; it++) {
     let q = (W.cam + d * t) * 0.5 + 0.5;
@@ -98,16 +98,16 @@ const WARM = vec3f(0.74, 0.80, 1.0);      // knots: a neutral cool white (no dat
     let skip = max(min(side.x, min(side.y, side.z)), (free - 1.0) * BLOCK);
     t = select(t, first + ceil((t + skip - first) / STEP + 0.01) * STEP, free > 0.5);
     let vr = textureSampleLevel(tex, smp, (W.cam + d * t) * 0.5 + 0.5, 0.0).r;
-    // the grid holds the square root of the density, so square it back and cut the haze off: a void must go black
-    let dn = vr * vr;
-    // by the log of the overdensity: nothing under eight times the survey's mean (the thin haze between the strands,
-    // and any galaxy on its own), strands faint and continuous, knots brighter on a graded profile up to the densest
-    // the grid holds
-    let w = clamp((log2(max(dn, 1e-6) / W.floor) - CUT) / (top - CUT), 0.0, 1.0);
-    acc += mix(COOL, WARM, smoothstep(0.3, 0.9, w)) * (w * w * exp(-(t - t0) * 1.2) * smoothstep(NEAR0, NEAR1, t) * step(t, t1));
+    // By the log of the overdensity: nothing under eight times the survey's mean (the thin haze between the strands,
+    // and any galaxy on its own: a void must go black), strands faint and continuous, knots brighter on a graded
+    // profile up to the densest the grid holds. (The grid holds the square root of the density over its densest,
+    // so the log of the density is twice the log of what is read, and w is 1 at the top of the range.)
+    let w = clamp(1.0 + rise * log2(max(vr, 1e-3)), 0.0, 1.0);
+    let e = w * w * exp(-(t - t0) * 1.2) * smoothstep(NEAR0, NEAR1, t) * step(t, t1);
+    acc += vec2f(e, e * smoothstep(0.3, 0.9, w));
     t += STEP;
   }
-  return vec4f(acc * (2.45 * STEP * W.gain * G.proc), 0.0);   // alpha 0: no starlight for the grain
+  return vec4f((COOL * (acc.x - acc.y) + WARM * acc.y) * (2.45 * STEP * W.gain * G.proc), 0.0);   // alpha 0: no starlight for the grain
 }`;
 
 export async function initWeb(gpu, globalsBuf, base) {
