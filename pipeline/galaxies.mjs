@@ -11,10 +11,10 @@ import { fetchSource, readCsv, readTsv, writeOut, eq2xyz, sexa, DEG } from './li
 import { SOURCES } from './sources.mjs';
 import { bakeTree } from './octree.mjs';
 import { collapseFingers } from './fingers.mjs';
+import { bakeWeb, WEB_N, WEB_HALF } from './web.mjs';
 
 export const GHALF = 2 ** 29;                 // parsecs (about 537 Mpc)
 export const GSTEP = (2 * GHALF) / 2 ** 31;   // 0.5 pc per grid unit
-export const WEB_N = 256, WEB_HALF = 272e6;   // the density grid: cells of 2.1 Mpc, finer than a filament is wide
 const H0 = 70;                                // km/s/Mpc, only for galaxies with no better distance
 // The Milky Way as seen from outside. Centre: Sgr A* (GRAVITY 2019: 8178 pc). Pole: IAU north galactic pole.
 // Size and luminosity: D25 = 26.8 kpc (Goodwin et al. 1998), M_B = -20.3; type SBbc.
@@ -164,46 +164,11 @@ export async function bakeGalaxies(opts) {
   if (noMag) console.log(`  galaxies: ${noMag} GLADE entries have no magnitude and are placed as faint dwarfs`);
   const tree = bakeTree('galaxies', { half: GHALF, step: GSTEP, n, gx, gy, gz, pk, am });
 
-  // ---- the cosmic web as a density field: every GLADE galaxy dropped into a WEB_N^3 grid over +-WEB_HALF, each
-  // weighted by how incomplete the survey is at its distance (so that far structure is not fainter merely because
-  // fewer of its galaxies were catalogued), then smoothed. The renderer marches through it as a faint glow.
-  const W = WEB_N, cellPc = (2 * WEB_HALF) / W, SH = 10e6, shells = new Float64Array(Math.ceil(WEB_HALF / SH));
-  for (const g of gl) { const k = Math.floor((g.d * 1e6) / SH); if (k < shells.length) shells[k]++; }
-  const dens = Array.from(shells, (c, k) => c / (((k + 1) ** 3 - k ** 3) * SH ** 3)), ref = Math.max(dens[2], dens[3], dens[4]);
-  let grid = new Float32Array(W * W * W);
-  for (const g of gl) {
-    const d = g.d * 1e6, k = Math.floor(d / SH);
-    if (k >= shells.length || d < 3e6) continue;
-    const wgt = Math.min(40, ref / Math.max(dens[k], ref / 40)) * (1 - Math.min(1, Math.max(0, (d - 0.88 * WEB_HALF) / (0.1 * WEB_HALF))));
-    const [x, y, z] = eq2xyz(g.ra, g.dec, d), fx = (x + WEB_HALF) / cellPc - 0.5, fy = (y + WEB_HALF) / cellPc - 0.5, fz = (z + WEB_HALF) / cellPc - 0.5;
-    const ix = Math.floor(fx), iy = Math.floor(fy), iz = Math.floor(fz), tx = fx - ix, ty = fy - iy, tz = fz - iz;
-    for (let c = 0; c < 8; c++) {
-      const cx = ix + (c & 1), cy = iy + ((c >> 1) & 1), cz = iz + (c >> 2);
-      if (cx < 0 || cy < 0 || cz < 0 || cx >= W || cy >= W || cz >= W) continue;
-      grid[(cz * W + cy) * W + cx] += wgt * (c & 1 ? tx : 1 - tx) * ((c >> 1) & 1 ? ty : 1 - ty) * (c >> 2 ? tz : 1 - tz);
-    }
-  }
-  // smoothing that adapts to the catalogue: where galaxies are dense (clusters, filaments) the field is blurred by only
-  // about one cell, so the strands stay thin; where they are sparse the counts are shot noise and are blurred by about
-  // three, which fills them in without inventing structure (an empty region stays empty at any blur).
-  const blur = (g0, passes) => {
-    let g1 = g0;
-    for (let pass = 0; pass < passes; pass++) for (const st of [1, W, W * W]) {
-      const out = new Float32Array(g1.length);
-      for (let i = 0; i < g1.length; i++) out[i] = 0.5 * g1[i] + 0.25 * ((i - st >= 0 ? g1[i - st] : 0) + (i + st < g1.length ? g1[i + st] : 0));
-      g1 = out;
-    }
-    return g1;
-  };
-  const fine = blur(grid, 2), coarse = blur(fine, 16);
-  const cs = Float32Array.from(coarse).sort(), ref2 = cs[Math.floor(cs.length * 0.97)];
-  grid = new Float32Array(grid.length);
-  for (let i = 0; i < grid.length; i++) { const t = Math.min(1, Math.max(0, (coarse[i] / ref2 - 0.15) / 0.85)), w = t * t * (3 - 2 * t); grid[i] = coarse[i] + (fine[i] - coarse[i]) * w; }
-  const sorted = Float32Array.from(grid).sort(), top = sorted[Math.floor(sorted.length * 0.9995)];
-  const web = new Uint8Array(grid.length);
-  for (let i = 0; i < grid.length; i++) web[i] = Math.round(255 * Math.sqrt(Math.min(1, grid[i] / top)));
-  const webGz = gzipSync(web, { level: 9 });
+  // ---- the cosmic web as a density field (see web.mjs): every GLADE galaxy, each spread over its own neighbourhood
+  const web = bakeWeb(gl, eq2xyz);
+  console.log(`  web: ${web.placed} galaxies in a ${WEB_N}-cell grid, ${web.tight} of them at the grid's limit of ${(2 * WEB_HALF / WEB_N / 1e6).toFixed(1)} Mpc`);
+  const webGz = gzipSync(web.bytes, { level: 9 });
   writeOut('web.bin.gz', webGz);
-  writeOut('web.json', JSON.stringify({ n: W, half: WEB_HALF, bytes: webGz.length }));
+  writeOut('web.json', JSON.stringify({ n: WEB_N, half: WEB_HALF, floor: web.floor, bytes: webGz.length }));
   return { detailed: det.length, points: n, tiles: tree.tiles, bytes: tree.bytes, web: webGz.length, fingers };
 }
