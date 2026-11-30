@@ -1,0 +1,40 @@
+780x360 flight: FAIL hud/track, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[578,10 768,99] menu[10,10 45,44] track[740,65 744,295]
+780x360 target: FAIL bar/hud, hud/track, hud/msg, track/msg, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[468,10 768,116] menu[10,1
+780x360 info: FAIL bar/hud, hud/track, hud/msg, track/msg, info/msg, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[468,10 768,116] m
+780x360 info-after-flash: FAIL bar/hud, hud/track, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[468,10 768,116] menu[10,10 45,44] t
+780x360 perf flight: FAIL hud/track, joy/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[578,10 768,99] menu[10,10 45,44] track[
+780x360 perf target: FAIL bar/hud, hud/track, hud/msg, track/msg, joy/perf, tb/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[4
+780x360 perf info: FAIL bar/hud, hud/track, hud/msg, track/msg, joy/perf, tb/perf, info/msg, info/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[
+780x360 perf info-after-flash: FAIL bar/hud, hud/track, joy/perf, tb/perf, info/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[
+667x375 flight: FAIL hud/track, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[10,52 448,90] hud[465,10 655,99] menu[10,10 45,44] track[627,68 631,308]
+667x375 target: FAIL bar/hud, bar/msg, hud/track, hud/msg, track/msg, joy/tb, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[10,52 448,90] hud[355,10 6
+667x375 info: FAIL bar/hud, bar/info, bar/msg, hud/track, hud/msg, track/msg, joy/tb, info/msg, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[10,52 44
+667x375 info-after-flash: FAIL bar/hud, bar/info, hud/track, joy/tb, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[10,52 448,90] hud[355,10 655,116] m
+667x375 perf flight: FAIL hud/track, joy/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[10,52 448,90] hud[465,10 655,99] menu[10,10 45,44] track[
+667x375 perf target: FAIL bar/hud, bar/msg, hud/track, hud/msg, track/msg, joy/tb, joy/perf, tb/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[10
+667x375 perf info: FAIL bar/hud, bar/info, bar/msg, hud/track, hud/msg, track/msg, joy/tb, joy/perf, tb/perf, info/msg, info/perf, touch target under 40px: tcss
+667x375 perf info-after-flash: FAIL bar/hud, bar/info, hud/track, joy/tb, joy/perf, tb/perf, info/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[
+844x390 flight: FAIL hud/track, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[642,10 832,99] menu[10,10 45,44] track[804,70 808,320]
+844x390 target: FAIL hud/track, hud/msg, track/msg, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[532,10 832,116] menu[10,10 45,44] 
+844x390 info: FAIL hud/track, hud/msg, track/msg, info/msg, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[532,10 832,116] menu[10,10
+844x390 info-after-flash: FAIL hud/track, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[532,10 832,116] menu[10,10 45,44] track[804,
+844x390 perf flight: FAIL hud/track, joy/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[642,10 832,99] menu[10,10 45,44] track[
+844x390 perf target: FAIL hud/track, hud/msg, track/msg, joy/perf, tb/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[532,10 832
+844x390 perf info: FAIL hud/track, hud/msg, track/msg, joy/perf, tb/perf, info/msg, info/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494
+844x390 perf info-after-flash: FAIL hud/track, joy/perf, tb/perf, info/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[56,10 494,48] hud[532,10 83
+932x430 flight: FAIL hud/track, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[247,10 685,48] hud[730,10 920,99] menu[10,10 45,44] track[892,77 896,353
+932x430 target: FAIL bar/hud, hud/track, hud/msg, track/msg, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[247,10 685,48] hud[620,10 920,116] menu[10,
+932x430 info: FAIL bar/hud, hud/track, hud/msg, track/msg, info/msg, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[247,10 685,48] hud[620,10 920,116] 
+932x430 info-after-flash: FAIL bar/hud, hud/track, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[247,10 685,48] hud[620,10 920,116] menu[10,10 45,44] 
+932x430 perf flight: FAIL hud/track, joy/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[247,10 685,48] hud[730,10 920,99] menu[10,10 45,44] track
+932x430 perf target: FAIL bar/hud, hud/track, hud/msg, track/msg, joy/perf, tb/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[247,10 685,48] hud[
+932x430 perf info: FAIL bar/hud, hud/track, hud/msg, track/msg, joy/perf, tb/perf, info/msg, info/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[
+932x430 perf info-after-flash: FAIL bar/hud, hud/track, joy/perf, tb/perf, info/perf, touch target under 40px: tcss tcs tcp tcf tcff tcn  bar[247,10 685,48] hud
+1512x982 flight: ok  bar[537,10 975,48] hud[1310,10 1500,99] track[1488,177 1492,805] thumb[1477,478 1503,504]
+1512x982 target: FAIL track/msg  bar[537,10 975,48] hud[1200,10 1500,116] track[1488,177 1492,805] thumb[1477,478 1503,504] tb[524,922 988,970] msg[0,177 1512,1
+1512x982 info: FAIL track/msg, info/msg  bar[537,10 975,48] hud[1200,10 1500,116] track[1488,177 1492,805] thumb[1477,478 1503,504] tb[524,922 988,970] info[12,
+1512x982 info-after-flash: ok  bar[537,10 975,48] hud[1200,10 1500,116] track[1488,177 1492,805] thumb[1477,478 1503,504] tb[524,922 988,970] info[12,58 322,542
+1920x1080 flight: ok  bar[741,10 1179,48] hud[1718,10 1908,99] track[1896,194 1900,886] thumb[1885,527 1911,553]
+1920x1080 target: FAIL track/msg  bar[741,10 1179,48] hud[1608,10 1908,116] track[1896,194 1900,886] thumb[1885,527 1911,553] tb[728,1020 1192,1068] msg[0,194 1
+1920x1080 info: FAIL track/msg, info/msg  bar[741,10 1179,48] hud[1608,10 1908,116] track[1896,194 1900,886] thumb[1885,527 1911,553] tb[728,1020 1192,1068] inf
+1920x1080 info-after-flash: ok  bar[741,10 1179,48] hud[1608,10 1908,116] track[1896,194 1900,886] thumb[1885,527 1911,553] tb[728,1020 1192,1068] info[12,58 32
