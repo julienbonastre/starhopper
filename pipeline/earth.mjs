@@ -1,9 +1,16 @@
-// The one image in the project: NASA's Blue Marble, for the Earth the flight starts above. Copied byte for byte to
-// data/earth.jpg; the browser decodes (and may downscale) it, the pipeline does no image processing.
+// The Earth's two pictures, both NASA's: the Blue Marble, for the Earth the flight starts above, and the Black Marble,
+// for the lights on its night side. Copied byte for byte to data/earth.jpg and data/earth-night.jpg; the browser decodes
+// (and may downscale) them, the pipeline does no image processing.
 //
 // Plate carree: longitude -180 at the left edge to +180 at the right, Greenwich in the middle column, north up.
 // NASA's old 2048-pixel files (land_shallow_topo_2048.jpg on eoimages.gsfc.nasa.gov) went away with that host;
 // the smallest equirectangular Blue Marble NASA still serves at a fixed address is this 5400 x 2700 one.
+//
+// The Black Marble is the 2016 Earth at Night composite at a tenth of a degree (3600 x 1800, 0.78 MB): Suomi NPP's
+// day/night band, cloud-free and moon-free, the lights laid over a dim blue rendering of the land. NASA serves no
+// grey lights-only file at a fixed address on this host, so the page takes the lights out of the colour picture
+// when it loads it (web/src/bodies.js). A tenth of a degree is 11 km: a city is a few texels, which is what shows
+// from orbit; the next size up is 13500 x 6750 and 20 times the bytes.
 import { readFileSync } from 'node:fs';
 import { fetchSource, writeOut } from './lib.mjs';
 
@@ -16,6 +23,15 @@ export const EARTH_SOURCES = {
     licence: 'Public domain (NASA)',
     credit: 'NASA Earth Observatory: Reto Stockli, Blue Marble Next Generation, from Terra/MODIS data',
     home: 'https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/',
+  },
+  earthNight: {
+    title: 'Black Marble: Earth at Night 2016, 0.1 degree colour composite (3600 x 1800)',
+    url: 'https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144898/BlackMarble_2016_01deg.jpg',
+    sha256: 'd87de751a264e4f8ff69c68de5dab9606daee87a6f15ae743c93200743bd7ec1',
+    file: 'BlackMarble_2016_01deg.jpg',
+    licence: 'Public domain (NASA)',
+    credit: 'NASA Earth Observatory: Joshua Stevens, using Suomi NPP VIIRS data from Miguel Roman, NASA Goddard Space Flight Center',
+    home: 'https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/',
   },
 };
 
@@ -39,5 +55,9 @@ export async function bakeEarth(opts) {
   if (width !== 2 * height) throw new Error(`Earth map is ${width} x ${height}, not a 2:1 equirectangular image`);
   writeOut('earth.jpg', buf);
   console.log(`  earth: ${width} x ${height}, ${buf.length} bytes`);
-  return { width, height, bytes: buf.length };
+  const nb = readFileSync(await fetchSource(EARTH_SOURCES.earthNight, opts)), ns = jpegSize(nb);
+  if (ns.width !== 2 * ns.height) throw new Error(`Earth night map is ${ns.width} x ${ns.height}, not a 2:1 equirectangular image`);
+  writeOut('earth-night.jpg', nb);
+  console.log(`  earth at night: ${ns.width} x ${ns.height}, ${nb.length} bytes`);
+  return { width, height, bytes: buf.length, night: { width: ns.width, height: ns.height, bytes: nb.length } };
 }

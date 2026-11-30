@@ -607,7 +607,9 @@ async function main() {
     if (n.dist < 1e6) {
       const dx = n.x - cam.p[0], dy = n.y - cam.p[1], dz = n.z - cam.p[2], d = Math.max(n.dist, 1e-12);
       const cosA = (dx * cam.fwd[0] + dy * cam.fwd[1] + dz * cam.fwd[2]) / d;
-      const inView = Math.max(0, Math.min(1, (cosA - 0.72) / 0.16));     // only while it is on screen: there is no air out here to scatter it
+      // only while it is on screen (there is no air out here to scatter it), and not while a planet hides it: in a
+      // planet's shadow the eye opens again (the nearest star is the Sun wherever a planet is near enough to hide one)
+      const inView = Math.max(0, Math.min(1, (cosA - 0.72) / 0.16)) * (n.x * n.x + n.y * n.y + n.z * n.z < 1e-10 ? bodies.near.sun : 1);
       const e1 = Math.pow(10, -0.4 * n.absmag) * 100 / (d * d);         // its energy at exposure 1
       // only part of the way, and never by more than a magnitude and a bit: the star glares, but the sky around it
       // stays full of stars however squarely it is faced

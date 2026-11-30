@@ -19,6 +19,11 @@ export function edgeSigma(r, sigma0, pxScale = 1) { return pxScale * Math.max(SI
 export function drawnRadius(r, sigma0, pxScale = 1) { return r + REACH * edgeSigma(r, sigma0, pxScale); }
 // The glow's colour and brightness converge on the disc's own as the disc resolves, then the glow is gone.
 export const NEAR0 = 0.5, NEAR1 = 3.5;   // far-glow brightness gives way to the disc's mean surface brightness between these (CSS px)
+// How much of the Sun shows past a body, for the exposure: sep is the angle between their centres, aB and aS their
+// angular radii (radians). 0 while the Sun is wholly behind the body, 1 once it is clear of the limb; the Sun's disc
+// crosses the limb over its own width, and a degree is added for the air a planet has and so that the change is
+// spread over a second or two of a low orbit.
+export function sunShows(sep, aB, aS) { return ss(aB - aS, aB + aS + 0.02, sep); }
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // peak brightness of the glow at true radius q (CSS px); near is the disc's mean surface brightness, never above far
 export function peakBrightness(q, far, near) { return (far + (Math.min(near, far) - far) * ss(NEAR0, NEAR1, q)) * (1 - ss(END0, END1, q)); }
