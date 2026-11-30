@@ -4,6 +4,16 @@
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
 
+// Two fixed frames for the shader, worked out here so that it is handed plain numbers.
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => { const n = Math.hypot(...a); return [a[0] / n, a[1] / n, a[2] / n]; };
+const v3 = (a) => `vec3f(${a.map((x) => x.toFixed(6)).join(', ')})`;
+// the Orion Nebula's: OZ points from the nebula to the Sun, OX and OY lie across the sky
+const OZ = [-0.107, -0.990, 0.094], OX = unit(cross([0, 0, 1], OZ)), OY = cross(OZ, OX);
+// the Pleiades': PC points from the cluster to the Sun (the normal of the dust sheets), PA runs along the wisps
+const PC = [-0.50, -0.766, -0.409], PG = [0.62, -0.35, 0.70], PGC = PG[0] * PC[0] + PG[1] * PC[1] + PG[2] * PC[2];
+const PA = unit([PG[0] - PGC * PC[0], PG[1] - PGC * PC[1], PG[2] - PGC * PC[2]]), PB = cross(PC, PA);
+
 const SHADER = /*wgsl*/`
 ${GLOBALS}
 @group(0) @binding(1) var noiseTex: texture_3d<f32>;
@@ -19,9 +29,22 @@ fn vnoise(p: vec3f) -> f32 {
   let i = floor(p); var f = p - i; f = f * f * (3.0 - 2.0 * f);
   return textureSampleLevel(noiseTex, noiseSmp, (i + f + 0.5) / 64.0, 0.0).r;
 }
+// Where a ball's image lies along one screen axis: the tangent of the view angle at its two limbs. cx is the centre's
+// coordinate along that axis, cz its depth, r its radius. This is exact in a perspective view, where a ball off the
+// axis is drawn stretched: a square sized from the angular radius was too small there and cut the glow off in a
+// straight line. A limb that passes behind the camera is open-ended (the caller clamps it to the frame).
+fn limbs(cx: f32, cz: f32, r: f32) -> vec2f {
+  var o = vec2f(-1e6, 1e6);
+  let d2 = cx * cx + cz * cz - r * r;
+  if (d2 > 0.0) {
+    let t = sqrt(d2); let zl = cz * t + cx * r; let zh = cz * t - cx * r;
+    if (zl > 0.0) { o.x = (cx * t - cz * r) / zl; }
+    if (zh > 0.0) { o.y = (cx * t + cz * r) / zh; }
+  }
+  return o;
+}
 @vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) c: vec4f, @location(1) prm: vec4f) -> VO {
   var o: VO;
-  let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
   let d2 = max(dot(c.xyz, c.xyz), 1e-12); let dist = sqrt(d2);
   let sizePx = c.w / dist * G.focal * G.viewport.y * 0.5;            // radius in device pixels
   let w = smoothstep(1.2, 3.0, sizePx / G.pxScale) * G.proc;
@@ -29,14 +52,24 @@ fn vnoise(p: vec3f) -> f32 {
   let s0 = 1.0 * G.pxScale;
   let sigma = min(max(s0, sqrt(e / (6.2831853 * 2.6))), 8.0 * G.pxScale);
   let peak = min(e / (6.2831853 * sigma * sigma), 12.0);
-  o.c = c; o.prm = vec4f(prm.xyz, w); o.psf = vec2f(peak, sigma);
-  let p = project(c.xyz);
-  let inside = dist < c.w * 1.3;
-  if ((peak < 0.0035 && w <= 0.0) || (p.z > 1.0 && !inside)) { o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
-  if (inside) { o.pos = vec4f(corner, 0.5, 1.0); o.uv = corner * G.viewport; o.ndc = corner; return o; }
-  let half = max(sigma * 3.6 + 1.0, select(0.0, sizePx * 1.35 + 2.0, w > 0.0));
-  o.pos = vec4f(p.xy + corner * half * 2.0 / G.viewport, 0.5, 1.0);
-  o.uv = corner * half; o.ndc = o.pos.xy;
+  let v = vec3f(dot(c.xyz, G.right), dot(c.xyz, G.up), dot(c.xyz, G.fwd));
+  let front = v.z > 0.0;                                             // the centre is ahead of the camera
+  o.c = c; o.prm = vec4f(prm.xyz, w); o.psf = vec2f(select(0.0, peak, front), sigma);
+  if ((peak < 0.0035 && w <= 0.0) || v.z <= -c.w || (!front && w <= 0.0)) { o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
+  // The quad is the box round the ball's whole image (the glow is zero at the ball's surface, so nothing is cut),
+  // joined with the box of the point image, and clamped to the frame.
+  let k = vec2f(G.focal / G.aspect, G.focal);
+  var lo = vec2f(1.0); var hi = vec2f(-1.0); var p = vec2f(0.0);
+  if (w > 0.0) {
+    let bx = limbs(v.x, v.z, c.w); let by = limbs(v.y, v.z, c.w); let pad = 4.0 / G.viewport;
+    lo = vec2f(bx.x, by.x) * k - pad; hi = vec2f(bx.y, by.y) * k + pad;
+  }
+  if (front) {
+    p = v.xy * k / v.z; let hp = (sigma * 3.6 + 1.0) * 2.0 / G.viewport;
+    lo = min(lo, p - hp); hi = max(hi, p + hp);
+  }
+  let ndc = mix(clamp(lo, vec2f(-1.0), vec2f(1.0)), clamp(hi, vec2f(-1.0), vec2f(1.0)), vec2f(f32(vi & 1u), f32(vi >> 1u)));
+  o.pos = vec4f(ndc, 0.5, 1.0); o.ndc = ndc; o.uv = (ndc - p) * G.viewport * 0.5;
   return o;
 }
 // per-pixel offset along the ray: plain white noise (no lattice to show through), smoothed away by the wide blit
@@ -48,6 +81,7 @@ const OLDSTAR = vec3f(1.0, 0.84, 0.62);
 const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   var col = vec3f(0.0);
+  let pix = abs(dpdy(i.ndc.y)) / G.focal;      // the angle one pixel of this target spans (it may be the smaller volume target)
   let kind = i.prm.y; let sd = i.prm.z;
   if (i.psf.x > 0.0) {
     let r2 = dot(i.uv, i.uv) / (i.psf.y * i.psf.y);
@@ -66,14 +100,16 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
       if (t1 > t0) {
         let gas = kind != 6.0 && kind != 11.0;
         var N = select(18.0, 26.0, gas);
-        if (kind == 10.0) { N = 24.0; } else if (kind == 11.0) { N = 32.0; }
+        if (kind == 10.0) { N = 22.0; } else if (kind == 11.0) { N = 32.0; }
         let jit = ign(i.pos.xy);
         var acc = vec3f(0.0); var tr = 1.0;
         var ta = t0; var dt = (t1 - t0) / N;
+        var pv = vec4f(0.0); var pw = 0.0;      // the gas recipe's fields at the sample before (see there)
+        let away = smoothstep(1.1, 2.0, length(c));   // 0 with the camera inside the ball, 1 from two radii out
         if (kind == 11.0) {
           // the sheet is thin (a few tenths of a radius): march only the slab it occupies (beyond 0.6 radii off the
           // plane its weight is under 1e-3 of the peak) at a step no longer than three quarters of its width
-          let ecs = vec3f(-0.50, -0.766, -0.409); let dc = dot(d, ecs); let cq = dot(c, ecs);
+          let ecs = ${v3(PC)}; let dc = dot(d, ecs); let cq = dot(c, ecs);
           var s0 = t0; var s1 = t1;
           if (abs(dc) > 1e-4) { let ta0 = (cq - 0.6) / dc; let ta1 = (cq + 0.6) / dc; s0 = max(t0, min(ta0, ta1)); s1 = min(t1, max(ta0, ta1)); }
           else if (abs(cq) > 0.6) { s1 = t0; }
@@ -113,30 +149,52 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             let a1 = (q + vec3f(wv.x - 0.5, wv.y - 0.5, 0.5 - wv.x) * 0.6) * 2.3 + sd; let m1 = vnoise(a1);
             let a2 = vec3f(a1.y * 0.8 + a1.z * 0.6, a1.z * 0.8 - a1.x * 0.6, a1.x) * 2.3 + 11.3; let m2 = vnoise(a2);
             let a3 = vec3f(a2.z * 0.6 - a2.x * 0.8, a2.y, a2.z * 0.8 + a2.x * 0.6) * 2.3 + 3.7; let m3 = vnoise(a3);
-            // the finest octave only where a pixel can hold it
-            let fine = 1.0 - smoothstep(0.12, 0.4, 28.0 * tc * 4.8 / (G.focal * G.viewport.y));
             let orion = kind == 10.0; let soft = select(1.0, 1.5, orion);
-            let m4 = mix(0.5, vnoise(a3.yzx * 2.3 + 7.1), fine * select(1.0, 0.0, orion));   // M42: no finest octave, so no grain
+            // the finest octave only where a pixel can hold it; M42 has none (so no grain), and does not pay for one
+            var m4 = 0.5;
+            if (!orion) { m4 = mix(0.5, vnoise(a3.yzx * 2.3 + 7.1), 1.0 - smoothstep(0.12, 0.4, 28.0 * tc * 4.8 / (G.focal * G.viewport.y))); }
             let f = m1 * 0.5 + m2 * 0.27 + m3 * 0.15 + m4 * 0.08;
             let thr = 0.5 + 0.09 * exp(-rr * rr / 0.05);
-            let dense = smoothstep(thr, thr + 0.035 * soft, f);
-            let front = exp(-(f - thr) * (f - thr) / (0.0008 * soft * soft));
-            let fil = pow(1.0 - abs(2.0 * (m2 * 0.5 + m3 * 0.3 + m4 * 0.2) - 1.0), 6.0);
+            var o = vec3f(0.0); var clear = 1.0;
+            if (orion) {
+              // M42 is a blister on the near face of its cloud, open toward the Sun. The cloud's dust is thinned in a
+              // cone that widens from the core toward the Sun, so that from the Sun's side the core is seen: the
+              // cloud used to close over it, which left a wreath of red round a dark middle. This is for the view
+              // from outside only (it fades out as the camera comes within two radii): the view from inside was
+              // composed with the dust in place and is left as it was.
+              o = vec3f(dot(q, ${v3(OX)}) - 0.02, dot(q, ${v3(OY)}), dot(q, ${v3(OZ)}));
+              clear = 1.0 - 0.9 * away * smoothstep(-0.12, 0.15, o.z) * (1.0 - smoothstep(0.55, 1.0, length(o.xy) / (0.2 + 0.5 * max(o.z, 0.0))));
+            }
+            // The cloud's edge, its front and the filaments are all thinner than a step of the march. A ray that
+            // sampled them at points either hit one (several times too bright) or missed it, and the per-pixel offset
+            // of the samples turned that into grain. Each is averaged over the step just taken instead, taking the
+            // field to run straight from the last sample to this one: the same light on average, with no hit or miss.
+            let g = f - thr; let sw = 0.035 * soft; let fw = 0.0267 * soft;
+            let gc = clamp(g, 0.0, sw); let ri = gc * gc / (2.0 * sw) + max(g - sw, 0.0);   // integral of the ramp up into the cloud
+            let th = tanh(g / fw);                                                           // integral of the front's bell
+            let y = 2.0 * (m2 * 0.5 + m3 * 0.3 + m4 * 0.2) - 1.0; let ya = 1.0 - abs(y); let ya3 = ya * ya * ya;
+            let yi = sign(y) * (1.0 - ya3 * ya3 * ya) / 7.0;                                 // integral of the filaments' ridge
+            var dense = smoothstep(0.0, sw, g); var front = 1.0 - th * th; var fil = ya3 * ya3;
+            if (s > 0.0) {
+              let dg = g - pv.x; let dy = y - pv.w;
+              if (abs(dg) > 1e-4) { dense = (ri - pv.y) / dg; front = (th - pv.z) * fw / dg; }
+              if (abs(dy) > 1e-4) { fil = (yi - pw) / dy; }
+            }
+            pv = vec4f(g, ri, th, y); pw = yi;
             let env = exp(-rr * rr / 0.42);
             let irr = 1.0 / (select(0.03, 0.07, kind == 10.0) + rr * rr);   // M42: the glow near the middle is capped, so from inside it stays graded
-            dust = dense * 14.0 * exp(-rr * rr / 0.5) * smoothstep(0.05, 0.3, tc);
+            dust = dense * 14.0 * exp(-rr * rr / 0.5) * smoothstep(0.05, 0.3, tc) * clear;
             let hot = mix(vec3f(0.5, 1.0, 0.8), vec3f(1.0, 0.07, 0.16), smoothstep(0.04, 0.36, rr));
             let cool = mix(mix(vec3f(0.3, 0.7, 1.0), HA, smoothstep(0.0, 0.3, rr)), vec3f(1.0, 0.012, 0.03), smoothstep(0.25, 0.85, rr));
             // starlight scattered blue by the dust just behind the front
-            let veil = smoothstep(thr, thr + 0.05 * soft, f) * (1.0 - smoothstep(thr + 0.05 * soft, thr + 0.13 * soft, f));
+            let veil = smoothstep(0.0, 0.05 * soft, g) * (1.0 - smoothstep(0.05 * soft, 0.13 * soft, g));
             em = (cool * (1.0 - dense) * (0.04 + fil) * 0.3 + hot * front * 1.2 + DUSTBLUE * veil * 0.1)
               * env * irr * 4.0 * select(smoothstep(0.0, 0.2, tc), smoothstep(0.1, 0.75, tc), orion);   // M42: from inside, the gas right by the camera is faded
             if (orion) {
               // M42 specifics, in a frame facing the Sun: a bright green-white core round the Trapezium, the Bar as a
               // brighter ridge, and the Fish's Mouth as an irregular soft intrusion of dust reaching toward the core.
               // All broad and smooth; the broad z falloff keeps them present seen from behind and from the side.
-              let ez = vec3f(-0.107, -0.990, 0.094); let ex = normalize(cross(vec3f(0.0, 0.0, 1.0), ez)); let ey = cross(ez, ex);
-              let ox = dot(q, ex) - 0.02; let oy = dot(q, ey); let oz = dot(q, ez);
+              let ox = o.x; let oy = o.y; let oz = o.z;
               let dd = ox * ox + oy * oy; let ln = sqrt(dd);
               let zf = exp(-oz * oz / 0.2);
               let nlo = vnoise(vec3f(ox * 2.2, oy * 2.2, oz * 1.0) + sd * 0.3 + 3.0);
@@ -149,26 +207,27 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
               dust += mouth * 16.0 * exp(-(oz - 0.1) * (oz - 0.1) / 0.1);
             }
           } else if (kind == 11.0) {
-            // the Pleiades' nebulosity: thin dust sheets lit by the cluster's stars, seen face-on from the Sun. Streaks
-            // with one preferred direction, parallel striations like the ones around Merope, faint and patchy, with
-            // no round puffs: the sheet is thin along the line of sight, so a ray crosses one set of streaks (a thick
-            // volume of them averaged into a veil), and every octave is stretched along the same axis.
-            let ec = vec3f(-0.50, -0.766, -0.409); let g = vec3f(0.62, -0.35, 0.70);
-            let ua = normalize(g - dot(g, ec) * ec); let ub = cross(ec, ua);
-            let aa = dot(q, ua); let bb = dot(q, ub); let cc = dot(q, ec);
+            // The Pleiades' nebulosity: a thin sheet of dust lit by one bright star, drawn once for each star, facing the
+            // Sun. Its light falls away from the star as the starlight on it does (inverse square, softened in the
+            // middle), so it is brightest beside the star and all but gone a parsec out: from the Earth it is lost in
+            // the star's own image. The sheet is combed into wisps that curve, start and stop, with dark sky between
+            // them. An octave of wisps is drawn only where a pixel of this target can hold it (finer than that, its
+            // average stands in): stripes finer than a pixel showed as hatching from the Earth, and as broad moire bars
+            // close up, where the patch is drawn into the smaller volume target.
+            let aa = dot(q, ${v3(PA)}); let bb = dot(q, ${v3(PB)}); let cc = dot(q, ${v3(PC)});
             let ccw = cc + 0.18 * (vnoise(vec3f(aa * 1.1, bb * 1.8, 0.5) + sd + 17.0) - 0.5);
             let sheet = exp(-ccw * ccw / 0.03);
-            let wp = (vnoise(vec3f(aa * 0.6, bb * 0.6, 0.2) + sd + 30.0) - 0.5) * 0.9;     // low-frequency warp: wisps curve gently
-            let bw = bb + wp + 0.18 * aa * aa;
-            let s1 = vnoise(vec3f(aa * 0.7, bw * 46.0, 0.4) + sd);
-            let s2 = vnoise(vec3f(aa * 1.5 + bw * 0.4, bw * 80.0, 0.4) + sd + 9.0);
-            let lenm = 0.3 + 0.7 * smoothstep(0.25, 0.65, vnoise(vec3f(aa * 2.2, bw * 50.0, 0.3) + sd + 21.0));   // wisps start and stop
-            let pmask = 0.55 + 0.45 * smoothstep(0.36, 0.7, vnoise(vec3f(aa * 1.0, bb * 2.0, 0.3) + sd + 4.0));
-            let str1 = pow(1.0 - abs(2.0 * s1 - 1.0), 1.6); let str2 = pow(1.0 - abs(2.0 * s2 - 1.0), 1.6);
-            let reff = r * (0.75 + 0.6 * vnoise(q * 1.4 + sd * 0.5 + 40.0));                   // soft irregular outline
-            let hug = exp(-reff * reff / 0.12) * (1.0 - smoothstep(0.4, 0.95, reff));
-            em = mix(DUSTBLUE, vec3f(0.62, 0.76, 1.0), str1) * (0.5 + 0.35 * str1 * lenm + 0.25 * str2 * lenm) * pmask * sheet * hug * 7.0;
-            dust = pmask * sheet * hug * 0.12;
+            let wp = vnoise(vec3f(aa * 0.9, bb * 0.9, 0.2) + sd + 30.0) - 0.5;              // slow warp: the wisps curve
+            let bw = bb + wp * 0.7 + 0.3 * aa * aa;
+            let fp = tc * pix;                                                               // a pixel's width here, in radii
+            let k1 = 1.0 - smoothstep(0.18, 0.45, 9.0 * fp); let k2 = 1.0 - smoothstep(0.18, 0.45, 23.0 * fp);
+            let s1 = vnoise(vec3f(aa * 2.2 + wp * 2.0, bw * 9.0, cc * 1.5) + sd);
+            let s2 = vnoise(vec3f(aa * 3.3 - wp * 3.0, bw * 23.0, cc * 2.5) + sd + 9.0);
+            let c1 = 1.0 - abs(2.0 * s1 - 1.0); let c2 = 1.0 - abs(2.0 * s2 - 1.0);
+            let v1 = mix(0.3, c1 * c1 * c1, k1); let v2 = mix(0.3, c2 * c2 * c2, k2);
+            let gaps = smoothstep(0.3, 0.6, vnoise(vec3f(aa * 2.1, bb * 2.1, 0.3) + sd + 4.0));   // wisps start and stop
+            let lit = 0.02 / (0.02 + r * r);
+            em = mix(DUSTBLUE, vec3f(0.62, 0.76, 1.0), v1) * sheet * lit * (0.06 + (v1 * 1.6 + v2 * 0.9) * (0.15 + 0.85 * gaps)) * 6.0;
           } else {
             // dust clouds lit by starlight. A slow warp of the radius gives lobes and bays instead of a round outline
             let n1 = vnoise(w1); let n2 = vnoise(w2);
@@ -198,6 +257,43 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
 // (Reflection nebulae: an uncatalogued one is a faint one. At the surface brightness of the bright ones the Witch
 // Head, 3 degrees across, came out brighter than the Orion Nebula; it is three magnitudes down from that.)
 const DEFAULT = [[-2.5, 3], [-7, 20], [-3.5, 8], [-0.5, 0.2], [-4, 10], [-3, 5], [1, 2], [-0.5, 5], [0, 1], [-3, 10]];
+// the most of the Orion Nebula's surface brightness that a glow may have when its catalogued magnitude is mostly its
+// stars' (a cluster with nebulosity, a plain "nebula"), and when it is dust lit by stars
+export const SB_GAS = 0.4, SB_DUST = 0.2;
+// The Pleiades' reflection nebulosity is drawn as one patch round each bright star, at the star's own catalogued
+// position: [radius in parsecs, surface brightness as a fraction of the Orion Nebula's]. The patches are small (the
+// Merope nebula is half a degree across, 1.2 pc) and brightest at Merope and Maia.
+export const PLEIADES = { Merope: [1.5, 0.5], Maia: [1.4, 0.42], Alcyone: [1.4, 0.3], Electra: [1.3, 0.3], Taygeta: [1.0, 0.16], Atlas: [0.9, 0.1], Pleione: [0.9, 0.1], Asterope: [0.8, 0.08], Celaeno: [0.8, 0.08] };
+
+// The light of every object: its absolute magnitude (the catalogue's, or the type's default) and the surface
+// brightness its glow is drawn with (luminosity over radius squared). objs: catalogue rows; lit: the Pleiades' own
+// entries; patch: for each patch round a Pleiades star, its surface brightness as a fraction of the Orion Nebula's.
+export function glow(objs, lit = new Set(), patch = new Map()) {
+  const N = objs.length, absmag = new Float32Array(N), lum = new Float32Array(N);
+  objs.forEach((o, i) => {
+    const d = Math.hypot(o[3], o[4], o[5]), def = lit.has(o) ? [-2, 2] : DEFAULT[o[2]];
+    absmag[i] = o[7] !== null ? o[7] - 5 * Math.log10(Math.max(d, 1) / 10) : def[0] - 5 * Math.log10(o[6] / def[1]);
+    lum[i] = Math.pow(10, -0.4 * absmag[i]) * 100 / (o[6] * o[6]);
+  });
+  // No nebula is drawn brighter per unit area than the Orion Nebula. A catalogued magnitude over a catalogued size
+  // gave some of them hundreds of times its surface brightness: for a cluster with nebulosity the magnitude is
+  // mostly the stars' (the Lower Sword's 2.5 is Iota Orionis, which the star catalogue draws already), and spread
+  // over a glow half a parsec across it made a white ball in a pink halo. Where the catalogue's type says the light
+  // is the gas's own (HII regions, emission nebulae) the glow may be as bright as M 42's; a cluster with nebulosity
+  // or a plain "nebula" gets a fraction of that, and dust, which only reflects, half as much again. The listed
+  // magnitude is left as catalogued.
+  const m42 = objs.findIndex((o) => o[0] === 'Great Orion Nebula'), top = m42 >= 0 ? lum[m42] : 146;
+  objs.forEach((o, i) => {
+    // (a patch's light is gathered beside its star: over its whole disc it averages a twelfth of the peak, and the
+    // magnitude listed for it says so)
+    if (patch.has(o)) { lum[i] = patch.get(o) * top; absmag[i] = -2.5 * Math.log10(lum[i] * o[6] * o[6] * 0.08 / 100); }
+    if (i === m42 || lit.has(o)) return;
+    if (o[2] === 4 || o[2] === 5) lum[i] = Math.min(lum[i], top);
+    else if (o[2] === 2 || o[2] === 7) lum[i] = Math.min(lum[i], SB_GAS * top);
+    else if (o[2] === 6) lum[i] = Math.min(lum[i], SB_DUST * top);
+  });
+  return { absmag, lum };
+}
 
 export async function initDeep(gpu, globalsBuf, base, noise) {
   const { device, queue } = gpu;
@@ -209,12 +305,10 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
   // everything in the Pleiades, and a few famous cases by name. The other plain nebulae are emission nebulae.
   const pl = objs.find((o) => o[0] === 'Pleiades'), REFL = /^(rho Oph|Iris|Witch Head|Merope|Maia)/;
   for (const o of objs) if ((o[2] === 4 || o[2] === 5 || o[2] === 7) && (REFL.test(o[0]) || (pl && Math.hypot(o[3] - pl[3], o[4] - pl[4], o[5] - pl[5]) < 12))) o[2] = 6;
-  // the Pleiades' own nebulosity is lit by its bright B stars at close range and is among the brightest there is
+  // the Pleiades' own nebulosity: dust lit by the cluster's bright B stars at close range
   const lit = new Set(pl ? objs.filter((o) => o[2] === 6 && Math.hypot(o[3] - pl[3], o[4] - pl[4], o[5] - pl[5]) < 12) : []);
-  // The Pleiades' reflection nebulosity is drawn as one patch round each bright star (brightness falls with distance
-  // from the star that lights it), at the star's own catalogued position. The broad catalogue entries stay for search
-  // and labels but are not drawn.
-  const PLEIADES = { Merope: [3.6, -0.5], Maia: [3.2, -0.3], Alcyone: [2.8, -0.1], Electra: [2.6, 0.1], Taygeta: [2.2, 0.4], Atlas: [1.8, 0.9], Pleione: [1.8, 0.9], Asterope: [1.6, 1.0], Celaeno: [1.6, 1.0] };
+  // One patch round each of the cluster's bright stars (see PLEIADES). The broad catalogue entries stay for search and
+  // labels but are not drawn.
   const patchMag = new Map(), hidden = new Set(lit);
   if (pl) {
     const names = await fetch(base + 'names.json').then((r) => (r.ok ? r.json() : { stars: [] })).catch(() => ({ stars: [] }));
@@ -225,13 +319,9 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
     }
   }
   const N = objs.length;
-  const pos = new Float64Array(N * 3), rad = new Float32Array(N), lum = new Float32Array(N), kind = new Uint8Array(N), seed = new Float32Array(N), absmag = new Float32Array(N);
-  objs.forEach((o, i) => {
-    pos[i * 3] = o[3]; pos[i * 3 + 1] = o[4]; pos[i * 3 + 2] = o[5]; rad[i] = o[6]; kind[i] = o[2]; seed[i] = (o[8] % 997) * 0.731;
-    const d = Math.hypot(o[3], o[4], o[5]), def = lit.has(o) ? [-2 + (patchMag.get(o) || 0), 2] : DEFAULT[o[2]];
-    absmag[i] = o[7] !== null ? o[7] - 5 * Math.log10(Math.max(d, 1) / 10) : def[0] - 5 * Math.log10(o[6] / def[1]);
-    lum[i] = Math.pow(10, -0.4 * absmag[i]) * 100 / (o[6] * o[6]);
-  });
+  const pos = new Float64Array(N * 3), rad = new Float32Array(N), kind = new Uint8Array(N), seed = new Float32Array(N);
+  objs.forEach((o, i) => { pos[i * 3] = o[3]; pos[i * 3 + 1] = o[4]; pos[i * 3 + 2] = o[5]; rad[i] = o[6]; kind[i] = o[2]; seed[i] = (o[8] % 997) * 0.731; });
+  const { absmag, lum } = glow(objs, lit, patchMag);
   // recipes of their own in the shader (kind 10 and 11) for the Orion Nebula and the Pleiades' nebulosity
   const shade = Uint8Array.from(kind);
   objs.forEach((o, i) => { if (o[0] === 'Great Orion Nebula') shade[i] = 10; else if (lit.has(o) && !hidden.has(o)) shade[i] = 11; });
