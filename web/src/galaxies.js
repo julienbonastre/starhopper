@@ -2,10 +2,13 @@
 // Far away each is a point; closer, a cheap analytic disc-and-bulge impostor; the few that fill the view are
 // ray-marched as volumes with spiral arms, star-forming knots and dust lanes (at reduced resolution).
 // The same light model, normalised to the catalogued luminosity, is used at every tier so they cross-fade cleanly.
+// A disc that is big on screen also gets fine structure (dust veins, star clouds, knots) from a texture laid on its
+// plane: see DETAIL and galdetail.js.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
 import { T1, CELLS, REACH, INNER0, INNER1, FADE, PEAK, CEIL, LUM0, LUM1, SIGMA, PIECES, GLOW0, GLOW1, GLOWAT, shellBox, layers, keepPerRho, candidates } from './farstars.js';
 import { drawLattice } from './cull.js';
+import { DETAIL_N, DETAIL_JA, DETAIL_JB, DETAIL_EL, detailWeight } from './galdetail.js';
 
 // Value noise, read from a small repeating 3D texture of random values (one filtered fetch instead of eight hashes).
 // The fill-star shader never asks for detail, so it gets a stub and needs no texture.
@@ -164,6 +167,40 @@ fn irrLight(q: vec2f, p: GalP, nf: f32, detail: f32) -> vec3f {
   }
   return c;
 }
+// A galaxy's arm pattern at a point q of its plane (r: its distance from the centre), shared by everything that
+// follows the arms: the light and dust of galEmit, the fine structure of galDetail and the knots.
+// Each galaxy's arms are its own, from its seed (the same in every frame and at every tier): a lopsided, slightly
+// off-centre disc, a pitch that opens and closes with radius, arms of unequal strength that fade in and out, and
+// spurs that come and go. (The pitch term is the integral of a bounded variation, so the phase never turns back.)
+// wd: how much of the arms' slow wander is shown (see galEmit).
+// ph: the arm phase (a crest where its cosine is 1), wob: the wander in it; lr, th: log radius and angle about the arms' own centre qa;
+// inner: where the arms are (they are held off the bulge and the bar, and calm down toward the rim); c4: the main
+// arms' crest; arm: main arms and spurs together, mean about 1 around the circle.
+struct Arm { ph: f32, wob: f32, lr: f32, th: f32, qa: vec2f, inner: f32, c4: f32, arm: f32 }
+fn galArm(q: vec2f, r: f32, p: GalP, sd: f32, wd: f32) -> Arm {
+  let us = u32(p.seed) * 5u;
+  let g1 = rnd(us + 1u); let g2 = rnd(us + 2u); let g3 = rnd(us + 3u); let g4 = rnd(us + 4u);
+  let qa = q - (vec2f(g3, g4) - 0.5) * 0.14 * smoothstep(0.05, 0.5, r);
+  let ra = length(qa);
+  let lr = log(max(ra, 0.02));
+  let th = atan2(qa.y, qa.x) * p.wind;
+  var wob = 0.0;
+  // real arms are not ruled spirals: a slow wander in phase bends, forks and breaks them (on a lattice turned
+  // away from the axes)
+  if (wd > 0.0) { wob = (vnoise(vec3f(q.x * 1.9 + q.y * 1.6, q.y * 1.9 - q.x * 1.6, 0.37) + sd * 1.3) - 0.5) * (2.4 + 2.6 * g1) * wd; }
+  // A barred galaxy's arms spring from the ends of its bar: their phase is set so that an arm's crest passes
+  // through each end (the bar lies at half the phase angle, and reaches RBAR), and they are held off inside it.
+  var barOff = 0.0; var r0 = 0.04; var r1 = 0.22;
+  if (p.bar > 0.0) { barOff = -(p.arms * (p.phase * 0.5 * p.wind - log(RBAR) * p.pitch) + p.phase); r0 = RBAR * 0.7; r1 = RBAR * 1.2; }
+  let ph = p.arms * (th - (lr + (0.07 + 0.1 * g1) * sin(lr * (1.5 + 2.0 * g2) + 6.283 * g3)) * p.pitch) + p.phase + barOff + wob;
+  let c = 0.5 + 0.5 * cos(ph);
+  let c2 = 0.5 + 0.5 * cos(2.0 * ph + 1.3 - wob * 1.6);          // spurs and secondary arms at twice the count
+  let inner = smoothstep(r0, r1, r) * (1.0 - 0.6 * smoothstep(0.8, 1.4, r));     // arms calm down toward the rim
+  let c4 = c * c * c * c;
+  let strength = (1.0 + 0.45 * cos(th - 6.283 * g4)) * (0.8 + 0.2 * cos(lr * 3.0 + 6.283 * g2));
+  let spur = 0.3 + 1.4 * max(0.0, sin(lr * 2.5 + 6.283 * g3));
+  return Arm(ph, wob, lr, th, qa, inner, c4, c4 * 2.05 * strength + c2 * c2 * 1.17 * spur);      // main arms + spurs
+}
 // detail 0 skips the noise (used by the impostor's bulge-only path and by low settings).
 // qn: where the noise is looked up (the volume march keeps it on unjittered shells, so cloud detail finer than a
 // step survives; everything smooth uses the jittered q)
@@ -179,32 +216,9 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   let disc = rad * THIN / p.hz * exp(-az / p.hz);                       // the thin disc: arms, young stars, gas
   let thick = rad * (1.0 - THIN) / p.hzt * exp(-az / p.hzt);            // the thick disc: old stars, featureless
   if (disc + thick < 1e-4 && bul < 1e-4 && p.irr < 0.5) { return vec4f(0.0); }
-  // Each galaxy's arms are its own, from its seed (the same in every frame and at every tier): a lopsided, slightly
-  // off-centre disc, a pitch that opens and closes with radius, arms of unequal strength that fade in and out, and
-  // spurs that come and go. (The pitch term is the integral of a bounded variation, so the phase never turns back.)
-  let us = u32(p.seed) * 5u;
-  let g1 = rnd(us + 1u); let g2 = rnd(us + 2u); let g3 = rnd(us + 3u); let g4 = rnd(us + 4u);
-  let qa = q.xy - (vec2f(g3, g4) - 0.5) * 0.14 * smoothstep(0.05, 0.5, r);
-  let ra = length(qa);
-  let lr = log(max(ra, 0.02));
-  let th = atan2(qa.y, qa.x) * p.wind;
-  var n1 = 0.5; var n2 = 0.5; var nf = 0.5; var nc = 0.5; var wob = 0.0;
-  // real arms are not ruled spirals: a slow wander in phase bends, forks and breaks them (on a lattice turned
-  // away from the axes)
-  let wd = max(detail, p.wob);
-  if (wd > 0.0) { wob = (vnoise(vec3f(q.x * 1.9 + q.y * 1.6, q.y * 1.9 - q.x * 1.6, 0.37) + sd * 1.3) - 0.5) * (2.4 + 2.6 * g1) * wd; }
-  // A barred galaxy's arms spring from the ends of its bar: their phase is set so that an arm's crest passes
-  // through each end (the bar lies at half the phase angle, and reaches RBAR), and they are held off inside it.
-  var barOff = 0.0; var r0 = 0.04; var r1 = 0.22;
-  if (p.bar > 0.0) { barOff = -(p.arms * (p.phase * 0.5 * p.wind - log(RBAR) * p.pitch) + p.phase); r0 = RBAR * 0.7; r1 = RBAR * 1.2; }
-  let ph = p.arms * (th - (lr + (0.07 + 0.1 * g1) * sin(lr * (1.5 + 2.0 * g2) + 6.283 * g3)) * p.pitch) + p.phase + barOff + wob;
-  let c = 0.5 + 0.5 * cos(ph);
-  let c2 = 0.5 + 0.5 * cos(2.0 * ph + 1.3 - wob * 1.6);          // spurs and secondary arms at twice the count
-  let inner = smoothstep(r0, r1, r) * (1.0 - 0.6 * smoothstep(0.8, 1.4, r));     // arms calm down toward the rim
-  let c4 = c * c * c * c;
-  let strength = (1.0 + 0.45 * cos(th - 6.283 * g4)) * (0.8 + 0.2 * cos(lr * 3.0 + 6.283 * g2));
-  let spur = 0.3 + 1.4 * max(0.0, sin(lr * 2.5 + 6.283 * g3));
-  let arm = c4 * 2.05 * strength + c2 * c2 * 1.17 * spur;      // main arms + spurs; mean about 1 around the circle
+  var n1 = 0.5; var n2 = 0.5; var nf = 0.5; var nc = 0.5;
+  let A = galArm(q.xy, r, p, sd, max(detail, p.wob));
+  let qa = A.qa; let ph = A.ph; let inner = A.inner; let c4 = A.c4; let arm = A.arm;
   if (detail > 0.0) { let n = galNoise(qn, sd, t, foot); n1 = n.x; n2 = n.y; nc = n.z; nf = n.w; }
   // (the bulge is old stars and stays smooth: the patchy detail fades out toward the centre)
   let dd = detail * smoothstep(0.12, 0.4, r);
@@ -257,6 +271,154 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
 }
 `;
 
+// Fine structure. The volume march runs at a fraction of the scene's resolution and is blurred on its way to the
+// screen, and the model it marches has little in it finer than a few hundred parsecs anyway: a galaxy that fills the
+// view was a soft glow (marching it at the full resolution changes next to nothing). The fine structure is a layer
+// of its own, laid on the disc's mid-plane (where the thin sheet of dust and young stars is) and looked up for each
+// pixel of the scene where its ray crosses that plane. So it has a place in the galaxy: it holds still as the camera
+// turns, and slides with the disc as the camera moves.
+// It is a small repeating texture (DETAIL_GEN makes it, once) with four patterns in it: veins and smoke of dust,
+// star clouds, bright blue knots (associations, clusters, down to single specks), and pink knots (H II regions).
+// It is mapped in the arms' own coordinates: psi across the arms (the arm phase over the number of arms) and sg
+// along them. Both gain exactly one turn in a turn round the galaxy, so with whole numbers of tiles to the turn
+// there is no seam; the map keeps angles, so the patterns are stretched along the arms by a set amount and no
+// more; and a tile grows with its distance from the centre, as the arms themselves do (the patterns are fractal,
+// so that does not show). Two layers, one about four times finer than the other, so no tile is seen to repeat and
+// there is something to see from two radii out down to a tenth of one.
+// Where and how strongly each pattern shows follows the model's arms (galArm): the dust most along the inner side
+// of each arm, where the model's lane is; the knots along the crests. The texture is read through its mip chain
+// with the pixel's own footprint on the plane (a tilted disc is foreshortened one way only, so the filter is
+// anisotropic): nothing finer than the pixels is ever asked for, so nothing shimmers, and detail comes in by degrees
+// as the galaxy grows. Each pattern is used less its mean, so the layer moves light about without adding any: a
+// galaxy neither brightens nor dims as its detail comes in.
+// layers: 2, or 1 on the lowest detail level (the coarse layer alone, and a narrower filter)
+const DETAIL_FINE = /*wgsl*/`let jB = vec2f(${DETAIL_JB}.0, max(1.0, round(${DETAIL_JB}.0 * p.pitch / ${DETAIL_EL})));
+  d += 0.75 * (textureSampleGrad(detT, detS, uv * jB + vec2f(0.411, 0.173) * sd, gL * jB, gS * jB) - mean);`;
+const DETAIL = (layers) => /*wgsl*/`
+@group(0) @binding(6) var detT: texture_2d<f32>;
+@group(0) @binding(7) var detS: sampler;
+// The texture's mean (its smallest mip), read once a draw in the vertex stage.
+fn detailMean() -> vec4f { return textureSampleLevel(detT, detS, vec2f(0.5), 20.0); }
+// col: the soft light at this pixel; q: where its ray meets the mid-plane (galaxy radii); fS, fL: the pixel's
+// footprint on the plane across and along the tilt; e: the tilt's direction in the plane. Returns the light with
+// the fine structure in it.
+fn galDetail(col: vec3f, q: vec2f, p: GalP, sd: f32, fS: f32, fL: f32, e: vec2f, mean: vec4f) -> vec3f {
+  let r = length(q);
+  let gas = p.armC + p.clump * 0.6;          // none in an elliptical or a lenticular: they stay smooth
+  if (p.fb >= 0.999 || p.irr > 0.5 || gas <= 0.0 || r > 1.45 || r < 0.05) { return col; }
+  // (the bulge is old stars and stays smooth, and the disc gives out at the rim)
+  let rw = smoothstep(0.06, 0.22, r) * (1.0 - smoothstep(0.85, 1.3, r));
+  let A = galArm(q, r, p, sd, 1.0);
+  let ra = max(length(A.qa), 0.02); let rh = A.qa / ra; let th = vec2f(-rh.y, rh.x) * p.wind;
+  // the footprint's two axes as steps in log radius and angle, then in psi and sg
+  // (a little wide: the arms' slow wander is not in these slopes)
+  let vL = e * fL; let vS = vec2f(-e.y, e.x) * fS; let k = 1.2 / (6.2831853 * ra);
+  let lL = vec2f(dot(vL, rh), dot(vL, th)) * k; let lS = vec2f(dot(vS, rh), dot(vS, th)) * k;
+  // (dl: how fast the arm phase's pitch term runs with log radius here: 1 for a plain logarithmic spiral, see galArm)
+  let us = u32(p.seed) * 5u; let g1 = rnd(us + 1u); let g2 = rnd(us + 2u); let g3 = rnd(us + 3u);
+  let dl = 1.0 + (0.07 + 0.1 * g1) * (1.5 + 2.0 * g2) * cos(A.lr * (1.5 + 2.0 * g2) + 6.283 * g3);
+  let gL = vec2f(lL.y - p.pitch * dl * lL.x, lL.y + lL.x / p.pitch); let gS = vec2f(lS.y - p.pitch * dl * lS.x, lS.y + lS.x / p.pitch);
+  // (the wander is followed only in part: all of it would squeeze the pattern flat where an arm bends)
+  let uv = vec2f((A.ph - 0.5 * A.wob) / p.arms, A.th + A.lr / p.pitch) / 6.2831853;
+  // (whole numbers of tiles to the turn, both ways)
+  let jA = vec2f(${DETAIL_JA}.0, max(1.0, round(${DETAIL_JA}.0 * p.pitch / ${DETAIL_EL})));
+  var d = textureSampleGrad(detT, detS, uv * jA + vec2f(0.137, 0.291) * sd, gL * jA, gS * jA) - mean;
+  ${layers > 1 ? DETAIL_FINE : ''}
+  let band = smoothstep(0.3, 0.95, 0.5 + 0.5 * cos(A.ph - 1.2));       // the inner side of each arm
+  let lane = p.armC * A.inner * band; let crest = p.armC * A.inner * A.c4;
+  // dust: a thin sheet with stars on both sides of it, so it can take away the light from behind and no more (the
+  // texture holds the share it takes, 0 to 1); it reddens what it lets through. Between the arms, and toward the
+  // rim, there is little of it.
+  let kd = 0.7 * min(1.0, rw * (0.11 + 0.3 * p.clump + 1.2 * lane) * (1.0 - 0.6 * smoothstep(0.55, 1.1, r)));
+  var c = col * (1.0 - kd * d.r * vec3f(0.85, 1.0, 1.2));
+  // star clouds, a little bluer than the light around them
+  c *= 1.0 + 0.8 * rw * (0.25 + 0.5 * p.clump + 0.8 * crest) * d.g * vec3f(0.92, 1.0, 1.12);
+  // knots, as bright as the light they stand in makes them
+  let l = (col.r + col.g + col.b) * 0.3333 * rw;
+  c += l * ((0.12 + 0.6 * p.clump + 1.6 * crest) * 3.5 * d.b * vec3f(0.72, 0.86, 1.0) + (0.05 + 0.5 * p.clump + 1.4 * crest) * 2.4 * d.a * vec3f(1.0, 0.3, 0.45));
+  return max(c, vec3f(0.0));
+}
+// The same, for a ray: ro, rd in the galaxy's frame and radii (z along the disc's normal); pix: the angle of a pixel.
+// Nothing where the disc is seen nearly edge-on (there is no sheet to see), nor from so close to the plane that the
+// disc's thickness shows.
+fn rayDetail(col: vec3f, ro: vec3f, rd: vec3f, p: GalP, sd: f32, pix: f32, mean: vec4f, weight: f32) -> vec3f {
+  let k = abs(rd.z);
+  if (k < 0.05 || ro.z * rd.z >= 0.0) { return col; }
+  let t = -ro.z / rd.z;
+  let w = weight * smoothstep(0.05, 0.14, k) * smoothstep(1.5 * p.hz, 5.0 * p.hz, t);
+  if (w <= 0.0) { return col; }
+  let l = length(rd.xy);
+  return mix(col, galDetail(col, ro.xy + rd.xy * t, p, sd, t * pix, t * pix / k, rd.xy / max(l, 1e-4), mean), w);
+}
+`;
+// The texture itself: drawn once, on the GPU, from hashed lattices that repeat with the tile.
+//   r  dust: veins (ridges of gradient noise, each octave showing where the one before it does, so they branch),
+//      strong in some places and faint in others, over a thinner smoke
+//   g  star clouds: fractal noise
+//   b  blue knots: Gaussian dots on jittered grids of two sizes, crowded into complexes, most of them faint
+//   a  pink knots: the same, fewer and larger
+const DETAIL_GEN = /*wgsl*/`
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO { var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o; }
+fn h2(p: vec2u, s: u32) -> u32 {
+  var x = (p.x * 1664525u + 1013904223u) ^ ((p.y + s * 2654435769u) * 22695477u + 1u);
+  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u; x = (x >> 22u) ^ x;
+  x = x * 747796405u + 2891336453u; x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u; return (x >> 22u) ^ x;
+}
+fn wrap(c: vec2i, per: i32) -> vec2u { return vec2u(((c % per) + per) % per); }
+fn rf(h: u32) -> f32 { return f32(h >> 8u) / 16777216.0; }
+fn grad(c: vec2i, per: i32, s: u32) -> vec2f { let a = rf(h2(wrap(c, per), s)) * 6.2831853; return vec2f(cos(a), sin(a)); }
+// gradient noise that repeats every per cells, about -1 to 1
+fn gn(p: vec2f, per: i32, s: u32) -> f32 {
+  let fl = floor(p); let i = vec2i(fl); let f = p - fl; let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let a = dot(grad(i, per, s), f); let b = dot(grad(i + vec2i(1, 0), per, s), f - vec2f(1.0, 0.0));
+  let c = dot(grad(i + vec2i(0, 1), per, s), f - vec2f(0.0, 1.0)); let d = dot(grad(i + vec2i(1, 1), per, s), f - vec2f(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 1.5;
+}
+fn fbm(p: vec2f, per0: i32, oct: i32, gain: f32, s: u32) -> f32 {
+  var sum = 0.0; var a = 1.0; var per = per0;
+  for (var o = 0; o < oct; o++) { sum += a * gn(p * f32(per), per, s + u32(o)); a *= gain; per *= 2; }
+  return sum;
+}
+// where star formation is: complexes, with gaps between them
+fn complexes(p: vec2f) -> f32 { return smoothstep(-0.15, 0.75, fbm(p, 4, 3, 0.55, 131u)); }
+// dots on a jittered grid of n cells a side: sigma between s0 and s1 cells, a share dens of the cells in a complex
+fn dots(p: vec2f, n: i32, s0: f32, s1: f32, dens: f32, s: u32) -> f32 {
+  let g = p * f32(n); let ci = vec2i(floor(g)); var sum = 0.0;
+  for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
+    let c = ci + vec2i(i, j); let m = wrap(c, n);
+    let h = h2(m, s); let hb = h2(m, s + 1u); let hc = h2(m, s + 2u);
+    let pos = vec2f(c) + vec2f(rf(h), rf(hb));
+    if (rf(hc) < dens * complexes(pos / f32(n))) {
+      let u = rf(h2(m, s + 3u)); let v = rf(h2(m, s + 4u));
+      let sg = mix(s0, s1, u * u); let dd = g - pos;
+      sum += (0.2 + 0.8 * v * v * v) * exp(-0.5 * dot(dd, dd) / (sg * sg));
+    }
+  } }
+  return sum;
+}
+@fragment fn fs(i: VO) -> @location(0) vec4f {
+  let p = i.uv;
+  let wp = p + 0.03 * vec2f(fbm(p, 3, 4, 0.55, 11u), fbm(p, 3, 4, 0.55, 23u));
+  var veins = 0.0; var a = 1.0; var w = 1.0; var per = 5;
+  for (var o = 0; o < 6; o++) {
+    var n = 1.0 - abs(gn(wp * f32(per), per, 40u + u32(o)));
+    n = n * n * n; n = n * n * n;
+    veins += a * w * n; w = clamp(n * 2.5, 0.0, 1.0); a *= 0.66; per *= 2;
+  }
+  let smoke = fbm(wp, 4, 6, 0.6, 71u);
+  let dust = 0.75 * veins * (0.04 + 0.96 * smoothstep(-0.2, 0.7, smoke)) + 0.45 * smoothstep(0.2, 1.3, smoke);
+  let clouds = 0.5 + 0.3 * fbm(p + 0.02 * vec2f(smoke, -smoke), 4, 6, 0.6, 91u);
+  let blue = dots(p, 40, 0.1, 0.3, 0.55, 201u) + 0.8 * dots(p, 128, 0.2, 0.36, 0.5, 301u);
+  let pink = dots(p, 26, 0.08, 0.27, 0.3, 401u) + 0.8 * dots(p, 72, 0.15, 0.32, 0.18, 501u);
+  // (dust: the share of the light behind it that it takes)
+  return clamp(vec4f(1.0 - exp(-3.5 * dust), clouds, blue, pink), vec4f(0.0), vec4f(1.0));
+}
+// (and its mips: each the mean of four texels of the one before)
+@group(0) @binding(0) var mipT: texture_2d<f32>;
+@group(0) @binding(1) var mipS: sampler;
+@fragment fn mip(i: VO) -> @location(0) vec4f { return textureSampleLevel(mipT, mipS, i.uv, 0.0); }
+`;
 
 // Procedural fill stars: where no catalogue reaches, individual stars are drawn from the host galaxy's own light
 // model. They live on world-anchored lattices (one per luminosity class), so the same stars are always in the same
@@ -480,17 +642,19 @@ const LAYER = /*wgsl*/`
 struct Layer { camQ: vec3i, pad0: i32, camF: vec3f, step: f32, far: vec3f, magOff: f32, sigma0: f32, gain: f32, vol: vec4i }
 @group(1) @binding(0) var<uniform> L: Layer;
 `;
-const IMPOSTOR = /*wgsl*/`
+const IMPOSTOR = (layers) => /*wgsl*/`
 ${GLOBALS}
 ${LAYER}
 ${NOISE_TEX}
 ${MODEL}
+${DETAIL(layers)}
 struct VO {
   @builtin(position) pos: vec4f, @location(0) uv: vec2f,
   @location(1) @interpolate(flat) c: vec3f, @location(2) @interpolate(flat) n: vec3f,
   @location(3) @interpolate(flat) prm: vec4f,          // radius, flux at exposure, impostor weight, size in CSS px
   @location(4) @interpolate(flat) id: vec3u,            // type, seed, unused
   @location(5) @interpolate(flat) psf: vec2f,           // peak, sigma (point tier)
+  @location(6) @interpolate(flat) mean: vec4f,          // the fine structure's mean (see DETAIL), for a disc big enough to show any
 }
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, @location(0) s: vec4u, @location(1) g: vec4f, @location(2) flat: f32, @location(3) seed: u32) -> VO {
   var o: VO;
@@ -525,6 +689,7 @@ struct VO {
   o.psf = vec2f(peak, sigma);
   // flat is needed in the fragment stage too: carried in n's length (n is unit, so scale it)
   o.n = g.yzw * (1.0 + flat);
+  if (sizePx * G.pxScale > 60.0) { o.mean = detailMean(); }
   return o;
 }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
@@ -575,7 +740,11 @@ struct VO {
         // negative past r = 1 and the disc ends in a hard edge)
         let rq = dot(q.xy, q.xy);
         let spher = OLD * P.fb / (9.8696 * P.qz * P.rb * P.rb * P.rb) * pow(1.0 + rq / (P.rb * P.rb), -2.0) * (1.0 - smoothstep(1.0, 1.7, sqrt(rq)));
-        em += (1.0 - wE) * max(v.rgb - spher, vec3f(0.0)) * 2.0 * P.hz * P.col / ka * exp(-v.a * 12.0 * P.hz / ka);
+        var sheet = max(v.rgb - spher, vec3f(0.0)) * (2.0 * P.hz * P.col / ka * exp(-v.a * 12.0 * P.hz / ka));
+        // fine structure, as the blit gives a marched galaxy (see DETAIL), once the disc is big enough to show any
+        let big = smoothstep(60.0, 110.0, i.prm.w * G.pxScale) * smoothstep(0.05, 0.14, abs(dot(d, n)));
+        if (big > 0.0) { let e = vec2f(dot(d, ax), dot(d, ay)); sheet = mix(sheet, galDetail(sheet, q.xy, Ps, sd, foot, foot / ka, e / max(length(e), 1e-4), i.mean), big); }
+        em += (1.0 - wE) * sheet;
       }
       if (wE > 0.0) {
         let qe = vec3f(dot(off, ax), dot(off, ay), dot(off, n));
@@ -603,7 +772,7 @@ ${GLOBALS}
 ${NOISE_TEX}
 ${MODEL}
 struct Vol { c: vec3f, R: f32, ax: vec3f, lum: f32, ay: vec3f, flat: f32, n: vec3f, weight: f32, id: vec4u }
-struct Vols { v: array<Vol, 4>, steps: f32, count: f32, kappa: f32, pix: f32, occ: vec4f }   // occ: direction to the planet that hides part of the view, and the cosine of the hidden cone (2: none)
+struct Vols { v: array<Vol, 4>, steps: f32, count: f32, kappa: f32, pix: f32, occ: vec4f, det: vec4f }   // occ: direction to the planet that hides part of the view, and the cosine of the hidden cone (2: none); det: see BLIT
 @group(0) @binding(1) var<uniform> V: Vols;
 struct VO { @builtin(position) pos: vec4f, @location(0) ndc: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
@@ -680,7 +849,9 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
   // depth 1 along this ray; where it never does, the depth it does reach over the length of the ray. 0: no dust.
   return vec4f(sum * G.exposure * G.diffuse * G.proc, wall);
 }`;
-const BLIT = /*wgsl*/`
+// The volume target on its way to the scene, blurred. This is the whole of it while no marched galaxy shows any fine
+// structure (from inside the Milky Way, say): BLIT, which adds that, is a pipeline of its own and is not run then.
+const BLIT_PLAIN = /*wgsl*/`
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
@@ -692,6 +863,42 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
   c += (textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0)
       + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0)) * 0.2;
   return vec4f(c.rgb, 1.0);
+}`;
+// The same, and then the fine structure (see DETAIL) of each marched galaxy whose disc this pixel's ray crosses.
+// V.det: how much of it each of the four shows (0: none).
+const BLIT = (layers) => /*wgsl*/`
+${GLOBALS}
+${NOISE_TEX}
+${MODEL}
+${DETAIL(layers)}
+struct Vol { c: vec3f, R: f32, ax: vec3f, lum: f32, ay: vec3f, flat: f32, n: vec3f, weight: f32, id: vec4u }
+struct Vols { v: array<Vol, 4>, steps: f32, count: f32, kappa: f32, pix: f32, occ: vec4f, det: vec4f }
+@group(0) @binding(1) var<uniform> V: Vols;
+@group(0) @binding(4) var src: texture_2d<f32>;
+@group(0) @binding(5) var smp: sampler;
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) mean: vec4f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y);
+  o.mean = detailMean(); return o;
+}
+@fragment fn fs(i: VO) -> @location(0) vec4f {
+  // a wide tent over the reduced-resolution haze: the march's sampling pattern does not survive it
+  let t = 1.25 / vec2f(textureDimensions(src));
+  var c = textureSampleLevel(src, smp, i.uv, 0.0) * 0.2;
+  c += (textureSampleLevel(src, smp, i.uv + t * vec2f(1.0, 0.4), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(-1.0, -0.4), 0.0)
+      + textureSampleLevel(src, smp, i.uv + t * vec2f(-0.4, 1.0), 0.0) + textureSampleLevel(src, smp, i.uv + t * vec2f(0.4, -1.0), 0.0)) * 0.2;
+  var col = c.rgb;
+  if (V.det.x + V.det.y + V.det.z + V.det.w > 0.0 && col.r + col.g + col.b > 1e-4) {
+    let ndc = vec2f(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
+    let d = normalize(G.right * ndc.x * G.aspect / G.focal + G.up * ndc.y / G.focal + G.fwd);
+    let pix = 2.0 / (G.focal * G.viewport.y);
+    for (var g = 0u; g < 4u; g++) {
+      if (V.det[g] <= 0.0) { continue; }
+      let v = V.v[g]; let oc = -v.c / v.R;
+      col = rayDetail(col, vec3f(dot(oc, v.ax), dot(oc, v.ay), dot(oc, v.n)), vec3f(dot(d, v.ax), dot(d, v.ay), dot(d, v.n)), galParams(v.id.x, v.flat, v.id.y), f32(v.id.y & 1023u), pix, i.mean, V.det[g]);
+    }
+  }
+  return vec4f(col, 1.0);
 }`;
 
 export async function initGalaxies(gpu, globalsBuf, base, quality) {
@@ -711,15 +918,33 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
   const noiseView = noiseTex.createView(), noiseSmp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
   const noiseL = [{ binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } }, { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} }];
   const noiseB = [{ binding: 2, resource: noiseView }, { binding: 3, resource: noiseSmp }];
-  const gl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }, ...noiseL] });
+  // the fine-structure texture (see DETAIL): drawn here once, then its mips, each from the one before
+  const FS = GPUShaderStage.FRAGMENT;
+  const detTex = device.createTexture({ size: [DETAIL_N, DETAIL_N], format: 'rgba8unorm', mipLevelCount: Math.log2(DETAIL_N) + 1, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  {
+    const m = device.createShaderModule({ code: DETAIL_GEN }), lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+    const pipe = (entryPoint) => device.createRenderPipeline({ layout: 'auto', vertex: { module: m, entryPoint: 'vs' }, fragment: { module: m, entryPoint, targets: [{ format: 'rgba8unorm' }] } });
+    const gen = pipe('fs'), mip = pipe('mip'), enc = device.createCommandEncoder();
+    for (let l = 0; l < detTex.mipLevelCount; l++) {
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: detTex.createView({ baseMipLevel: l, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }] });
+      pass.setPipeline(l ? mip : gen);
+      if (l) pass.setBindGroup(0, device.createBindGroup({ layout: mip.getBindGroupLayout(0), entries: [{ binding: 0, resource: detTex.createView({ baseMipLevel: l - 1, mipLevelCount: 1 }) }, { binding: 1, resource: lin }] }));
+      pass.draw(3); pass.end();
+    }
+    queue.submit([enc.finish()]);
+  }
+  const detSmp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: [1, 2, 4, 8][quality.galDetail] });
+  const detL = [{ binding: 6, visibility: GPUShaderStage.VERTEX | FS, texture: {} }, { binding: 7, visibility: GPUShaderStage.VERTEX | FS, sampler: {} }];
+  const detB = [{ binding: 6, resource: detTex.createView() }, { binding: 7, resource: detSmp }];
+  const gl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }, ...noiseL, ...detL] });
   const ll = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: {} }] });
-  const im = device.createShaderModule({ code: IMPOSTOR });
+  const im = device.createShaderModule({ code: IMPOSTOR(quality.galDetail > 1 ? 2 : 1) });
   const impostor = device.createRenderPipeline({
     layout: device.createPipelineLayout({ bindGroupLayouts: [gl, ll] }),
     vertex: { module: im, entryPoint: 'vs', buffers: [{ arrayStride: 40, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'uint32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x4' }, { shaderLocation: 2, offset: 32, format: 'float32' }, { shaderLocation: 3, offset: 36, format: 'uint32' }] }] },
     fragment: { module: im, entryPoint: 'fs', targets: [{ format: HDR, blend: add }] }, primitive: { topology: 'triangle-strip' },
   });
-  const gBind = device.createBindGroup({ layout: gl, entries: [{ binding: 0, resource: { buffer: globalsBuf } }, ...noiseB] });
+  const gBind = device.createBindGroup({ layout: gl, entries: [{ binding: 0, resource: { buffer: globalsBuf } }, ...noiseB, ...detB] });
   const layerData = new ArrayBuffer(80), lf = new Float32Array(layerData), li = new Int32Array(layerData);
   const layerBuf = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const lBind = device.createBindGroup({ layout: ll, entries: [{ binding: 0, resource: { buffer: layerBuf } }] });
@@ -727,12 +952,15 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
   const vl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }, { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }, ...noiseL] });
   const vm = device.createShaderModule({ code: VOLUME });
   const volume = device.createRenderPipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [vl] }), vertex: { module: vm, entryPoint: 'vs' }, fragment: { module: vm, entryPoint: 'fs', targets: [{ format: HDR }] } });
-  const volData = new ArrayBuffer(4 * 80 + 32), vf = new Float32Array(volData), vu = new Uint32Array(volData);
+  const volData = new ArrayBuffer(4 * 80 + 48), vf = new Float32Array(volData), vu = new Uint32Array(volData);   // four galaxies; steps, count, kappa, pix; occ; det
   vf[87] = 2;   // no planet in the way (see occlude)
   const volBuf = device.createBuffer({ size: volData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const vBind = device.createBindGroup({ layout: vl, entries: [{ binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: { buffer: volBuf } }, ...noiseB] });
-  const bm = device.createShaderModule({ code: BLIT });
-  const blit = device.createRenderPipeline({ layout: 'auto', vertex: { module: bm, entryPoint: 'vs' }, fragment: { module: bm, entryPoint: 'fs', targets: [{ format: HDR, blend: add }] } });
+  const bl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: FS, buffer: {} }, { binding: 1, visibility: FS, buffer: {} }, ...noiseL, { binding: 4, visibility: FS, texture: {} }, { binding: 5, visibility: FS, sampler: {} }, ...detL] });
+  const bpm = device.createShaderModule({ code: BLIT_PLAIN });
+  const blitPlain = device.createRenderPipeline({ layout: 'auto', vertex: { module: bpm, entryPoint: 'vs' }, fragment: { module: bpm, entryPoint: 'fs', targets: [{ format: HDR, blend: add }] } });
+  const bm = device.createShaderModule({ code: BLIT(quality.galDetail > 1 ? 2 : 1) });
+  const blit = device.createRenderPipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [bl] }), vertex: { module: bm, entryPoint: 'vs' }, fragment: { module: bm, entryPoint: 'fs', targets: [{ format: HDR, blend: add }] } });
   const fl2 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: {} }] });
   const fm = device.createShaderModule({ code: FILL });
   const fillPipe = device.createRenderPipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [vl, fl2] }), vertex: { module: fm, entryPoint: 'vs' }, fragment: { module: fm, entryPoint: 'fs', targets: [{ format: HDR, blend: add }] }, primitive: { topology: 'triangle-strip' } });
@@ -770,9 +998,10 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
   });
   const farCq = new Float64Array(3), farFg = new Float64Array(3), farRg = new Float64Array(3), farUg = new Float64Array(3), farI = new Int32Array(6), farF = new Float32Array(2);
   const far = { on: true };      // (a switch for the tools: far.on = false leaves the far stars out)
+  const detail = { on: quality.galDetail > 0 };      // (and one for the galaxies' fine structure)
   let farOn = false, farCand = 0, farReady = false;
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  let volTex, volAttach, blitBind, volH = 1;
+  let volTex, volAttach, blitBind, blitPlainBind, volH = 1;
   // w, h: the size of the volume target itself. It no longer follows the render scale: the frame loop sizes it from
   // the tier's own resolution and the pacing policy's volume lever, so the glow can be traded without the stars.
   function resize(w, h) {
@@ -781,7 +1010,8 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     volTex = device.createTexture({ size: [Math.max(1, w), Math.max(1, h)], format: HDR, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     const view = volTex.createView();
     volAttach = { colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] };
-    blitBind = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 1, resource: view }, { binding: 2, resource: smp }] });
+    blitPlainBind = device.createBindGroup({ layout: blitPlain.getBindGroupLayout(0), entries: [{ binding: 1, resource: view }, { binding: 2, resource: smp }] });
+    blitBind = device.createBindGroup({ layout: bl, entries: [{ binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: { buffer: volBuf } }, ...noiseB, { binding: 4, resource: view }, { binding: 5, resource: smp }, ...detB] });
     // the far stars' two maps of this target (see FAR_MAP)
     if (FAR) farMapBind = device.createBindGroup({ layout: farMapPipe.getBindGroupLayout(0), entries: [{ binding: 1, resource: view }, { binding: 2, resource: smp }] });
     for (let k = 0; FAR && k < 2; k++) {
@@ -805,6 +1035,7 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     const px = cam.p[0], py = cam.p[1], pz = cam.p[2], k = (1 / Math.tan(cam.fov / 2)) * (H / pxScale) * 0.5;
     let best = Infinity;
     volId.fill(-1); volSize.fill(0); near.dist = Infinity; near.edge = Infinity; near.id = -1;
+    vf[88] = vf[89] = vf[90] = vf[91] = 0;
     for (let i = 0; i < N; i++) {
       const o = i * 10, dx = u[o] * STEP - HALF - px, dy = u[o + 1] * STEP - HALF - py, dz = u[o + 2] * STEP - HALF - pz;
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz), R = f[o + 4], size = (R / Math.max(d, 1e-9)) * k;
@@ -831,6 +1062,10 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
       vf[b + 8] = bx; vf[b + 9] = by; vf[b + 10] = bz; vf[b + 11] = f[o + 8];
       vf[b + 12] = nx; vf[b + 13] = ny; vf[b + 14] = nz; vf[b + 15] = Math.max(0, Math.min(1, (volSize[s] - 170) / 130));
       vu[b + 16] = (u[o + 3] >>> 8) & 255; vu[b + 17] = u[o + 9]; vu[b + 18] = i === near.id ? 1 : 0;   // (the last: the host, whose dust dims the far stars)
+      // fine structure (see DETAIL): for discs with gas (Sa to Sm), seen from outside the layer of dust and young
+      // stars (from within it there is no sheet to look at: the band of the Milky Way is left as it was)
+      const base = (u[o + 3] >>> 8) & 15, cz = -(vf[b] * nx + vf[b + 1] * ny + vf[b + 2] * nz) / R;
+      vf[88 + nVol] = detail.on ? detailWeight(base, vf[b + 15], cz) : 0;
       const x = nVol * 9; volAx[x] = ax; volAx[x + 1] = ay; volAx[x + 2] = az; volAx[x + 3] = bx; volAx[x + 4] = by; volAx[x + 5] = bz; volAx[x + 6] = nx; volAx[x + 7] = ny; volAx[x + 8] = nz;
       nVol++;
     }
@@ -945,7 +1180,7 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     if (FAR && far.on) { const m = enc.beginRenderPass(farMapAttach[farTurn]); m.setPipeline(farMapPipe); m.setBindGroup(0, farMapBind); m.draw(3); m.end(); farTurn = 1 - farTurn; }
   }
   function draw(pass, hadVol, skip) {
-    if (hadVol) { pass.setPipeline(blit); pass.setBindGroup(0, blitBind); pass.draw(3); }
+    if (hadVol) { const fine = vf[88] + vf[89] + vf[90] + vf[91] > 0; pass.setPipeline(fine ? blit : blitPlain); pass.setBindGroup(0, fine ? blitBind : blitPlainBind); pass.draw(3); }
     // (the far stars go with the fill stars: both are procedural stars, and a frame split up for timing counts them together)
     if (farReady && !skip.fill) { farReady = false; pass.setPipeline(farPipe); pass.setBindGroup(0, gBind); pass.setVertexBuffer(0, farBuf); pass.drawIndirect(farInd, 0); }
     if (fillOn && !skip.fill) {
@@ -966,5 +1201,5 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
     const a = ang - 3 * vf[83];
     vf[84] = x; vf[85] = y; vf[86] = z; vf[87] = a > 0.02 ? Math.cos(a) : 2;
   }
-  return { noise: { view: noiseView, sampler: noiseSmp }, stats: () => { counts.fill = fillOn ? fillDrawn : 0; counts.fillAll = fillOn ? fillAll : 0; counts.far = farCand; return counts; }, far, occlude, update, drawVolumes, draw, resize, near, normal: (i, a) => f[i * 10 + 5 + a], names: meta.names, count: N, pos, radius: (i) => f[i * 10 + 4], absmag: (i) => (u[i * 10 + 3] >>> 16) * 0.001 - 40 };
+  return { noise: { view: noiseView, sampler: noiseSmp }, stats: () => { counts.fill = fillOn ? fillDrawn : 0; counts.fillAll = fillOn ? fillAll : 0; counts.far = farCand; return counts; }, far, detail, occlude, update, drawVolumes, draw, resize, near, normal: (i, a) => f[i * 10 + 5 + a], names: meta.names, count: N, pos, radius: (i) => f[i * 10 + 4], absmag: (i) => (u[i * 10 + 3] >>> 16) * 0.001 - 40 };
 }
