@@ -6,43 +6,36 @@
 // Measured, not procedural: this is the sky as WMAP saw it from here. Two liberties are taken. It is the Earth's
 // own background: every place in the universe sees a different one, and flying up to ours is a convention of this
 // map. And it is faded in with distance from home, so that it does not tint the sky of the Milky Way.
+//
+// The map is held as the six faces of a cube about the Sun in the map's own axes (the pipeline lays WMAP's Mollweide
+// picture out onto it), and is looked up by direction alone: no longitude, no latitude, so no pole to pinch at and
+// no meridian to tear along. It is smoothed to one degree by its makers, and from near the wall that is what shows:
+// broad soft patches, not grain.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
 import { EDGE } from './cosmo.js';
-import { GX, GY, GZ } from './cmb-sky.js';
 
-const v3 = (a) => `vec3f(${a.map((x) => x.toFixed(8)).join(', ')})`;
 const SHADER = /*wgsl*/`
 ${GLOBALS}
 struct Cmb { cam: vec3f, gain: f32 }
 @group(0) @binding(1) var<uniform> C: Cmb;
-@group(0) @binding(2) var tex: texture_2d<f32>;
+@group(0) @binding(2) var tex: texture_cube<f32>;
 @group(0) @binding(3) var smp: sampler;
 struct VO { @builtin(position) pos: vec4f, @location(0) ndc: vec2f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
   var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   o.pos = vec4f(p, 0.0, 1.0); o.ndc = p; return o;
 }
-const GX = ${v3(GX)}; const GY = ${v3(GY)}; const GZ = ${v3(GZ)};
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   let d = normalize(G.right * i.ndc.x * G.aspect / G.focal + G.up * i.ndc.y / G.focal + G.fwd);
   // where this line of sight meets the sphere (the camera is inside it; lengths in units of its radius)
   let b = dot(C.cam, d); let t = -b + sqrt(max(b * b - dot(C.cam, C.cam) + 1.0, 0.0));
   let s = normalize(C.cam + d * t);
-  // Galactic longitude and latitude of that point as seen from the Sun, then its place on the Mollweide picture
-  let l = atan2(dot(s, GY), dot(s, GX)); let sb = clamp(dot(s, GZ), -1.0, 1.0);
-  var a = asin(sb);
-  for (var k = 0; k < 5; k++) { let c = 2.0 + 2.0 * cos(2.0 * a); if (c > 1e-4) { a -= (2.0 * a + sin(2.0 * a) - 3.14159265 * sb) / c; } }
-  // (kept a little inside the oval: outside it the picture is white paper. The oval's left and right edges are the
-  // same meridian, longitude 180: close to it the two are averaged, so that no crease shows where they meet.)
-  let ca = 0.494 * cos(a); let v = 0.5 - 0.494 * sin(a);
-  var col = textureSampleLevel(tex, smp, vec2f(0.5 - (l / 3.14159265) * ca, v), 0.0).rgb;
-  let seam = smoothstep(3.14159265 - 0.02, 3.14159265, abs(l));
-  if (seam > 0.0) { col = mix(col, textureSampleLevel(tex, smp, vec2f(0.5 + (l / 3.14159265) * ca, v), 0.0).rgb, 0.5 * seam); }
+  let col = textureSampleLevel(tex, smp, s, 0.0).rgb;
   return vec4f(col * C.gain, 1.0);
 }`;
 
-// base: where the data files are. The picture (1.2 MB) is fetched the first time the camera is far enough out to see it.
+// base: where the data files are. The picture (1.3 MB, six square faces side by side) is fetched the first time the camera is far enough out to see it.
 export function initCmb(gpu, globalsBuf, base) {
   const { device, queue } = gpu;
   const module = device.createShaderModule({ code: SHADER });
@@ -53,11 +46,13 @@ export function initCmb(gpu, globalsBuf, base) {
   function load() {
     asked = true;
     fetch(base + 'cmb.png').then((r) => (r.ok ? r.blob() : Promise.reject())).then((b) => createImageBitmap(b, { colorSpaceConversion: 'none' })).then((img) => {
-      const tex = device.createTexture({ size: [img.width, img.height], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
-      queue.copyExternalImageToTexture({ source: img }, { texture: tex }, [img.width, img.height]);
+      const n = img.height;
+      if (img.width !== 6 * n) throw 0;                       // an older copy of the picture (one flat map) from a cache: no wall, not a wrong one
+      const tex = device.createTexture({ size: [n, n, 6], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+      for (let f = 0; f < 6; f++) queue.copyExternalImageToTexture({ source: img, origin: [f * n, 0] }, { texture: tex, origin: [0, 0, f] }, [n, n]);
       bind = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
-        { binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: { buffer: buf } }, { binding: 2, resource: tex.createView() },
-        { binding: 3, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' }) }] });
+        { binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: { buffer: buf } }, { binding: 2, resource: tex.createView({ dimension: 'cube' }) },
+        { binding: 3, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }] });
     }).catch(() => {});
   }
   // Nothing until 20 billion light years out, where the galaxies have thinned to almost none, then slowly up to a
