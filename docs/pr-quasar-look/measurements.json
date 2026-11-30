@@ -1,0 +1,767 @@
+{
+ "note": "light: the summed difference between the frame with the quasar layer and the frame without it, in units of one white CSS pixel (signed, so the grain averages out; the tone curve and bloom are included, so it is what reaches the screen, not the linear sum). lit: percent of pixels the layer changes by more than 4%. meanG: mean green level of the frame. white: percent of pure white pixels. Views: on the far side of the Earth from the north galactic pole, looking back through the Earth at the northern cap of the footprint (arrival), and the kinds of view of pull request 62 (far). Phone: 780x360 CSS px at devicePixelRatio 3, Medium tier. Desktop: 1920x1080 at 1, High tier. Headless Chrome on a Mac.",
+ "arrival": {
+  "phone": {
+   "before": [
+    {
+     "name": "arrive_0.40",
+     "gly": 0.4,
+     "light": -0.19,
+     "lit": 0,
+     "meanG": 0.0495,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.55",
+     "gly": 0.55,
+     "light": -0.27,
+     "lit": 0,
+     "meanG": 0.0447,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.65",
+     "gly": 0.65,
+     "light": 0.08,
+     "lit": 0,
+     "meanG": 0.0423,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.70",
+     "gly": 0.7,
+     "light": 21215.4,
+     "lit": 44.611,
+     "meanG": 0.1173,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.73",
+     "gly": 0.73,
+     "light": 21339.38,
+     "lit": 44.779,
+     "meanG": 0.1178,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.80",
+     "gly": 0.8,
+     "light": 21406.03,
+     "lit": 44.612,
+     "meanG": 0.1217,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.90",
+     "gly": 0.9,
+     "light": 20786.49,
+     "lit": 41.932,
+     "meanG": 0.1282,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.00",
+     "gly": 1,
+     "light": 19905.54,
+     "lit": 39.336,
+     "meanG": 0.1358,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.20",
+     "gly": 1.2,
+     "light": 19814.91,
+     "lit": 40.072,
+     "meanG": 0.1253,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.50",
+     "gly": 1.5,
+     "light": 21472.91,
+     "lit": 43.868,
+     "meanG": 0.1081,
+     "white": 0
+    },
+    {
+     "name": "arrive_2.00",
+     "gly": 2,
+     "light": 25404.71,
+     "lit": 49.629,
+     "meanG": 0.1107,
+     "white": 0
+    },
+    {
+     "name": "arrive_2.50",
+     "gly": 2.5,
+     "light": 34826.81,
+     "lit": 54.723,
+     "meanG": 0.136,
+     "white": 0
+    },
+    {
+     "name": "arrive_3.00",
+     "gly": 3,
+     "light": 39656.05,
+     "lit": 54.747,
+     "meanG": 0.15,
+     "white": 0
+    },
+    {
+     "name": "arrive_4.00",
+     "gly": 4,
+     "light": 45999.5,
+     "lit": 51.83,
+     "meanG": 0.1728,
+     "white": 0
+    },
+    {
+     "name": "arrive_5.00",
+     "gly": 5,
+     "light": 49723.45,
+     "lit": 49.275,
+     "meanG": 0.1905,
+     "white": 0
+    },
+    {
+     "name": "arrive_6.40",
+     "gly": 6.4,
+     "light": 50106.87,
+     "lit": 46.894,
+     "meanG": 0.1867,
+     "white": 0
+    }
+   ],
+   "after": [
+    {
+     "name": "arrive_0.40",
+     "gly": 0.4,
+     "light": -0.61,
+     "lit": 0,
+     "meanG": 0.0495,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.55",
+     "gly": 0.55,
+     "light": 0.11,
+     "lit": 0,
+     "meanG": 0.0447,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.65",
+     "gly": 0.65,
+     "light": 0.52,
+     "lit": 0,
+     "meanG": 0.0423,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.70",
+     "gly": 0.7,
+     "light": 13.14,
+     "lit": 0.009,
+     "meanG": 0.0421,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.73",
+     "gly": 0.73,
+     "light": 47.82,
+     "lit": 0.037,
+     "meanG": 0.0422,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.80",
+     "gly": 0.8,
+     "light": 154.83,
+     "lit": 0.121,
+     "meanG": 0.0462,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.90",
+     "gly": 0.9,
+     "light": 390.67,
+     "lit": 0.306,
+     "meanG": 0.0556,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.00",
+     "gly": 1,
+     "light": 705.99,
+     "lit": 0.585,
+     "meanG": 0.0673,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.20",
+     "gly": 1.2,
+     "light": 1592.91,
+     "lit": 1.459,
+     "meanG": 0.0602,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.50",
+     "gly": 1.5,
+     "light": 4111,
+     "lit": 5.169,
+     "meanG": 0.0464,
+     "white": 0
+    },
+    {
+     "name": "arrive_2.00",
+     "gly": 2,
+     "light": 9955,
+     "lit": 25.072,
+     "meanG": 0.056,
+     "white": 0
+    },
+    {
+     "name": "arrive_2.50",
+     "gly": 2.5,
+     "light": 16587.07,
+     "lit": 41.002,
+     "meanG": 0.0714,
+     "white": 0
+    },
+    {
+     "name": "arrive_3.00",
+     "gly": 3,
+     "light": 22893.77,
+     "lit": 49.746,
+     "meanG": 0.0907,
+     "white": 0
+    },
+    {
+     "name": "arrive_4.00",
+     "gly": 4,
+     "light": 33023.88,
+     "lit": 51.17,
+     "meanG": 0.1269,
+     "white": 0
+    },
+    {
+     "name": "arrive_5.00",
+     "gly": 5,
+     "light": 39999.68,
+     "lit": 49.893,
+     "meanG": 0.156,
+     "white": 0
+    },
+    {
+     "name": "arrive_6.40",
+     "gly": 6.4,
+     "light": 40855.05,
+     "lit": 47.276,
+     "meanG": 0.1539,
+     "white": 0
+    }
+   ]
+  },
+  "desktop": {
+   "before": [
+    {
+     "name": "arrive_0.40",
+     "gly": 0.4,
+     "light": -4.15,
+     "lit": 0,
+     "meanG": 0.0253,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.55",
+     "gly": 0.55,
+     "light": -0.54,
+     "lit": 0,
+     "meanG": 0.0219,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.65",
+     "gly": 0.65,
+     "light": 5.71,
+     "lit": 0,
+     "meanG": 0.0253,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.70",
+     "gly": 0.7,
+     "light": 37884.75,
+     "lit": 8.027,
+     "meanG": 0.0418,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.73",
+     "gly": 0.73,
+     "light": 38129.64,
+     "lit": 8.171,
+     "meanG": 0.0409,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.80",
+     "gly": 0.8,
+     "light": 38092.31,
+     "lit": 8.271,
+     "meanG": 0.045,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.90",
+     "gly": 0.9,
+     "light": 36498.69,
+     "lit": 8.146,
+     "meanG": 0.0572,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.00",
+     "gly": 1,
+     "light": 34378.04,
+     "lit": 7.738,
+     "meanG": 0.0759,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.20",
+     "gly": 1.2,
+     "light": 33166.71,
+     "lit": 7.26,
+     "meanG": 0.0699,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.50",
+     "gly": 1.5,
+     "light": 37160.16,
+     "lit": 8.187,
+     "meanG": 0.0472,
+     "white": 0
+    },
+    {
+     "name": "arrive_2.00",
+     "gly": 2,
+     "light": 47016.63,
+     "lit": 13.378,
+     "meanG": 0.0364,
+     "white": 0
+    },
+    {
+     "name": "arrive_2.50",
+     "gly": 2.5,
+     "light": 71068.47,
+     "lit": 26.685,
+     "meanG": 0.0421,
+     "white": 0
+    },
+    {
+     "name": "arrive_3.00",
+     "gly": 3,
+     "light": 88080.25,
+     "lit": 31.425,
+     "meanG": 0.0476,
+     "white": 0
+    },
+    {
+     "name": "arrive_4.00",
+     "gly": 4,
+     "light": 133888.34,
+     "lit": 45.151,
+     "meanG": 0.0678,
+     "white": 0
+    },
+    {
+     "name": "arrive_5.00",
+     "gly": 5,
+     "light": 175640.92,
+     "lit": 52.483,
+     "meanG": 0.0879,
+     "white": 0
+    },
+    {
+     "name": "arrive_6.40",
+     "gly": 6.4,
+     "light": 222185.26,
+     "lit": 51.792,
+     "meanG": 0.109,
+     "white": 0
+    }
+   ],
+   "after": [
+    {
+     "name": "arrive_0.40",
+     "gly": 0.4,
+     "light": -2.08,
+     "lit": 0,
+     "meanG": 0.0253,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.55",
+     "gly": 0.55,
+     "light": 0.53,
+     "lit": 0,
+     "meanG": 0.0219,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.65",
+     "gly": 0.65,
+     "light": -2.05,
+     "lit": 0,
+     "meanG": 0.0253,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.70",
+     "gly": 0.7,
+     "light": 19.56,
+     "lit": 0.001,
+     "meanG": 0.0236,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.73",
+     "gly": 0.73,
+     "light": 73.12,
+     "lit": 0.005,
+     "meanG": 0.0226,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.80",
+     "gly": 0.8,
+     "light": 240.42,
+     "lit": 0.018,
+     "meanG": 0.0268,
+     "white": 0
+    },
+    {
+     "name": "arrive_0.90",
+     "gly": 0.9,
+     "light": 566.72,
+     "lit": 0.049,
+     "meanG": 0.0398,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.00",
+     "gly": 1,
+     "light": 1011.25,
+     "lit": 0.087,
+     "meanG": 0.0597,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.20",
+     "gly": 1.2,
+     "light": 2227.44,
+     "lit": 0.203,
+     "meanG": 0.055,
+     "white": 0
+    },
+    {
+     "name": "arrive_1.50",
+     "gly": 1.5,
+     "light": 5970.34,
+     "lit": 0.531,
+     "meanG": 0.0322,
+     "white": 0
+    },
+    {
+     "name": "arrive_2.00",
+     "gly": 2,
+     "light": 15995.86,
+     "lit": 1.467,
+     "meanG": 0.0216,
+     "white": 0
+    },
+    {
+     "name": "arrive_2.50",
+     "gly": 2.5,
+     "light": 28857.35,
+     "lit": 3.401,
+     "meanG": 0.0219,
+     "white": 0
+    },
+    {
+     "name": "arrive_3.00",
+     "gly": 3,
+     "light": 42778.03,
+     "lit": 9.246,
+     "meanG": 0.026,
+     "white": 0
+    },
+    {
+     "name": "arrive_4.00",
+     "gly": 4,
+     "light": 70350.77,
+     "lit": 25.684,
+     "meanG": 0.0374,
+     "white": 0
+    },
+    {
+     "name": "arrive_5.00",
+     "gly": 5,
+     "light": 94628.7,
+     "lit": 34.937,
+     "meanG": 0.0492,
+     "white": 0
+    },
+    {
+     "name": "arrive_6.40",
+     "gly": 6.4,
+     "light": 121587.13,
+     "lit": 43.252,
+     "meanG": 0.0608,
+     "white": 0
+    }
+   ]
+  }
+ },
+ "far": {
+  "phone": {
+   "before": [
+    {
+     "name": "40gly-plane",
+     "gly": 40,
+     "light": 7377.45,
+     "lit": 15.296,
+     "meanG": 0.1226,
+     "white": 0
+    },
+    {
+     "name": "25gly-plane",
+     "gly": 25,
+     "light": 15122.47,
+     "lit": 23.813,
+     "meanG": 0.0766,
+     "white": 0
+    },
+    {
+     "name": "12gly-plane",
+     "gly": 12,
+     "light": 35057.28,
+     "lit": 34.125,
+     "meanG": 0.1354,
+     "white": 0
+    },
+    {
+     "name": "16gly-inside-back",
+     "gly": 16,
+     "light": 72724.67,
+     "lit": 80.684,
+     "meanG": 0.2662,
+     "white": 0
+    },
+    {
+     "name": "16gly-inside-side",
+     "gly": 16,
+     "light": 61581.95,
+     "lit": 86.103,
+     "meanG": 0.2239,
+     "white": 0
+    },
+    {
+     "name": "8gly-inside-side",
+     "gly": 8,
+     "light": 23773.57,
+     "lit": 47.784,
+     "meanG": 0.0951,
+     "white": 0
+    },
+    {
+     "name": "3gly-inside-out",
+     "gly": 3,
+     "light": 41068.71,
+     "lit": 77.528,
+     "meanG": 0.1553,
+     "white": 0
+    }
+   ],
+   "after": [
+    {
+     "name": "40gly-plane",
+     "gly": 40,
+     "light": 6550.09,
+     "lit": 14.427,
+     "meanG": 0.1198,
+     "white": 0
+    },
+    {
+     "name": "25gly-plane",
+     "gly": 25,
+     "light": 12206.29,
+     "lit": 23.473,
+     "meanG": 0.0664,
+     "white": 0
+    },
+    {
+     "name": "12gly-plane",
+     "gly": 12,
+     "light": 23482.02,
+     "lit": 31.533,
+     "meanG": 0.0942,
+     "white": 0
+    },
+    {
+     "name": "16gly-inside-back",
+     "gly": 16,
+     "light": 59913.68,
+     "lit": 85.021,
+     "meanG": 0.2205,
+     "white": 0
+    },
+    {
+     "name": "16gly-inside-side",
+     "gly": 16,
+     "light": 74674.63,
+     "lit": 92.022,
+     "meanG": 0.272,
+     "white": 0
+    },
+    {
+     "name": "8gly-inside-side",
+     "gly": 8,
+     "light": 25209.82,
+     "lit": 49.061,
+     "meanG": 0.1004,
+     "white": 0
+    },
+    {
+     "name": "3gly-inside-out",
+     "gly": 3,
+     "light": 30443.4,
+     "lit": 71.957,
+     "meanG": 0.1181,
+     "white": 0
+    }
+   ]
+  },
+  "desktop": {
+   "before": [
+    {
+     "name": "40gly-plane",
+     "gly": 40,
+     "light": 34812.68,
+     "lit": 13.138,
+     "meanG": 0.1192,
+     "white": 0
+    },
+    {
+     "name": "25gly-plane",
+     "gly": 25,
+     "light": 94377.93,
+     "lit": 26.748,
+     "meanG": 0.0675,
+     "white": 0
+    },
+    {
+     "name": "12gly-plane",
+     "gly": 12,
+     "light": 192047.93,
+     "lit": 37.251,
+     "meanG": 0.0946,
+     "white": 0
+    },
+    {
+     "name": "16gly-inside-back",
+     "gly": 16,
+     "light": 345726.92,
+     "lit": 77.71,
+     "meanG": 0.1675,
+     "white": 0
+    },
+    {
+     "name": "16gly-inside-side",
+     "gly": 16,
+     "light": 164324.96,
+     "lit": 62.935,
+     "meanG": 0.0797,
+     "white": 0
+    },
+    {
+     "name": "8gly-inside-side",
+     "gly": 8,
+     "light": 52728.39,
+     "lit": 17.4,
+     "meanG": 0.0273,
+     "white": 0
+    },
+    {
+     "name": "3gly-inside-out",
+     "gly": 3,
+     "light": 74017.99,
+     "lit": 25.354,
+     "meanG": 0.0373,
+     "white": 0
+    }
+   ],
+   "after": [
+    {
+     "name": "40gly-plane",
+     "gly": 40,
+     "light": 25960.13,
+     "lit": 11.153,
+     "meanG": 0.1152,
+     "white": 0
+    },
+    {
+     "name": "25gly-plane",
+     "gly": 25,
+     "light": 87364.18,
+     "lit": 27.477,
+     "meanG": 0.0642,
+     "white": 0
+    },
+    {
+     "name": "12gly-plane",
+     "gly": 12,
+     "light": 119202.06,
+     "lit": 31.282,
+     "meanG": 0.0596,
+     "white": 0
+    },
+    {
+     "name": "16gly-inside-back",
+     "gly": 16,
+     "light": 248990.12,
+     "lit": 75.073,
+     "meanG": 0.121,
+     "white": 0
+    },
+    {
+     "name": "16gly-inside-side",
+     "gly": 16,
+     "light": 209027.84,
+     "lit": 80.726,
+     "meanG": 0.1019,
+     "white": 0
+    },
+    {
+     "name": "8gly-inside-side",
+     "gly": 8,
+     "light": 53728.73,
+     "lit": 18.045,
+     "meanG": 0.0279,
+     "white": 0
+    },
+    {
+     "name": "3gly-inside-out",
+     "gly": 3,
+     "light": 52012.16,
+     "lit": 9.584,
+     "meanG": 0.0269,
+     "white": 0
+    }
+   ]
+  }
+ }
+}
