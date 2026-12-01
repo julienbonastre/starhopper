@@ -281,9 +281,14 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
         let edge = clamp((rr - i.ring.w) / fw + 0.5, 0.0, 1.0) * clamp((i.psf.z - rr) / fw + 0.5, 0.0, 1.0);
         if (front && edge > 0.0) {
           var pr = ringProf(rr, fw); pr.a *= edge;
+          // between the broad bands and the chunks: grain at kilometre to hundred-metre scale, handed over to the chunks as they come in
+          var gw = 1.0;
+          if (i.mp.z > 0.0) { gw = smoothstep(0.1, 0.8, t * ${R_KM * 1000}.0 / (11.9 * (i.mp.z - 2.0))); }
+          let grain = ringGrain(hit, pole, fw) * gw * smoothstep(0.08, 0.35, pr.a);
+          pr.a = clamp(pr.a * (1.0 + 0.4 * grain), 0.0, 1.0); pr.rgb *= 1.0 + 0.5 * grain;
           // close by, part of the ring is drawn as chunks of ice (rings.js): the sheet keeps the opacity they have not taken
           var al = pr.a; var deep = 1.0;
-          if (i.mp.z > 0.0) { let tp = ringChunkT(al, t * ${R_KM * 1000}.0, i.mp.z); al = ringResidual(al, tp); deep = ringDeep(tp); }
+          if (i.mp.z > 0.0) { let tp = ringChunkT(al, t * ${R_KM * 1000}.0, i.mp.z); al = ringThin(ringResidual(al, tp), tp); deep = ringDeep(tp); }
           // opacity grows as the ray crosses the ring more obliquely: 1 - exp(-tau / cos), so a slanted view of the A ring
           // hides more of the sky behind it. Shadow takes away the ring's light below, never its opacity.
           let dens = 1.0 - pow(1.0 - min(al, 0.999), 1.0 / max(abs(dn), 0.18));
