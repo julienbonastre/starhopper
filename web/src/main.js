@@ -187,6 +187,8 @@ async function main() {
   const E_MAX = 2 * Math.PI * 2.6 * 26 * 26;             // energy at which a star sprite stops growing
 
   initInput(canvas, (code, shifted) => {
+    // on the start page (or the menu, where the button reads Resume) Enter or Space is the Launch button, unless another control has the focus
+    if ((code === 'Enter' || code === 'Space') && !body.classList.contains('fly')) { if (!$('go').disabled && !/^(BUTTON|SUMMARY|SELECT|A)$/.test(document.activeElement?.tagName || '')) launch(); return; }
     if (code === 'KeyH') { showPerf = !showPerf; $('perf').hidden = !showPerf; }
     else if (code === 'Home' || code === 'Digit0') { going = bodyRow[3]; flyTo(bodies.pos(3, 0), bodies.pos(3, 1), bodies.pos(3, 2), bodies.radius(3) * 4, 6); flash('Home: the Earth'); }
     else if (code === 'KeyO') { setLock(!flight.lock); if (target.on) flash(flight.lock ? 'Locked on to ' + target.name : 'Lock released'); }

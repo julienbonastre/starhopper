@@ -29,7 +29,7 @@ const _q = new Float64Array(4);
 export function initInput(canvas, onAction) {
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
-    if (e.code === 'Tab' || e.code === 'Space') e.preventDefault();
+    if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     // the 0 on a number pad, or on a layout that puts it elsewhere, is the same key as the top row's
     if (!e.repeat) onAction(e.key === '0' ? 'Digit0' : e.code, e.shiftKey);
     keys.add(e.code);
@@ -168,6 +168,9 @@ export function updateFlight(dt) {
   // look
   const sens = 0.0016;
   if (lookX || lookY) { rotateLocal(1, -lookX * sens); rotateLocal(0, -lookY * sens); lookX = lookY = 0; }
+  // arrow keys turn the view, for a desktop with the mouse left free
+  const ax = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0), ay = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
+  if (ax) rotateLocal(1, -ax * dt * 0.9); if (ay) rotateLocal(0, ay * dt * 0.9);
   const roll = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0);
   if (roll) rotateLocal(2, roll * dt * 1.2);
   basis();

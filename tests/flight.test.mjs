@@ -59,3 +59,8 @@ test('Enter flies to the target, the hint is desktop-and-captured only, and a do
   assert.match(h, /@media \(pointer: fine\) \{.*body\.fly\.cap #tbk\.on \{ display: inline; \}/);
   assert.match(h, /#tbk \{ display: none;/);
 });
+
+test('Enter or Space launches from the start page', () => {
+  const m = readSrc('web/src/main.js', 'utf8');
+  assert.match(m, /\(code === 'Enter' \|\| code === 'Space'\) && !body\.classList\.contains\('fly'\)\) \{ if \(!\$\('go'\)\.disabled/);
+});
