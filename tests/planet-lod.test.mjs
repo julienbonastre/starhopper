@@ -2,7 +2,23 @@
 // true radius grows, for every glow size the shader can pick, and the reach is never less than the disc itself.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { radialProfile, peakBrightness, drawnRadius, edgeSigma, farSigma, GLOW_CAP, SIGMA_MIN, SLOPE, REACH } from '../web/src/planet-lod.js';
+import { radialProfile, peakBrightness, drawnRadius, edgeSigma, farSigma, sunShows, GLOW_CAP, SIGMA_MIN, SLOPE, REACH } from '../web/src/planet-lod.js';
+
+test('the Sun behind a planet: hidden while wholly covered, whole once clear, and never a jump between', () => {
+  const D = Math.PI / 180;
+  // [the body's angular radius, the Sun's]: the Earth from 1.6 radii, the Earth from the Moon, Saturn from four radii
+  for (const [aB, aS] of [[38.7 * D, 0.267 * D], [0.95 * D, 0.267 * D], [14.5 * D, 0.028 * D]]) {
+    assert.equal(sunShows(0, aB, aS), 0, 'dead centre behind');
+    assert.equal(sunShows(aB - aS, aB, aS), 0, 'the last of the disc just covered');
+    assert.equal(sunShows(aB + aS + 2 * D, aB, aS), 1, 'well clear of the limb');
+    assert.equal(sunShows(Math.PI / 2, aB, aS), 1);
+    let last = 0;
+    for (let s = 0; s < aB + 3 * D; s += 0.01 * D) {
+      const v = sunShows(s, aB, aS);
+      assert.ok(v >= last && v - last < 0.02, `monotonic and smooth at ${s / D} degrees: ${last} then ${v}`); last = v;
+    }
+  }
+});
 
 test('drawn radius never shrinks as the disc grows, from a speck to a screenful', () => {
   assert.ok(REACH * SLOPE <= 1 + 1e-12, 'the edge may not be pulled in faster than the disc grows');
