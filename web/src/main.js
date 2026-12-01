@@ -192,7 +192,7 @@ async function main() {
     else if (code === 'KeyO') { setLock(!flight.lock); if (target.on) flash(flight.lock ? 'Locked on to ' + target.name : 'Lock released'); }
     else if (code === 'Comma') stepRate(-1, shifted); else if (code === 'Period') stepRate(1, shifted); else if (code === 'Slash') clockNow(); else if (code === 'KeyT') togglePause();
     else if (code === 'KeyI') { if (target.on) showInfo(!$('info').classList.contains('on')); }
-    else if (code === 'KeyG') { if (target.on) { flyRow(target.row); flash(target.name); } }
+    else if (code === 'KeyG' || (code === 'Enter' && body.classList.contains('fly'))) { if (target.on) { flyRow(target.row); flash(target.name); } }
     else if (code === 'Touch') $('ctx').hidden = true;
     else if (code === 'Tap' || code === 'DoubleTap' || code === 'Hold') {
       const nx = flight.tapX / innerWidth * 2 - 1, ny = 1 - flight.tapY / innerHeight * 2, f = 1 / Math.tan(cam.fov / 2), asp = innerWidth / innerHeight;
@@ -351,7 +351,7 @@ async function main() {
   $('cz').onclick = () => { flight.cruise = !flight.cruise; $('cz').classList.toggle('on', flight.cruise); if (!flight.cruise) flight.thr = 0; flash(flight.cruise ? 'Holding speed' : 'Speed released'); };
   // a click looks at what is dead ahead (the pointer is locked to the view) and targets it
   // (a mouse click only: the click a phone makes up after a tap must not lock the pointer, which swallows every touch after it)
-  canvas.onclick = (e) => { if (!body.classList.contains('fly') || MOBILE || flight.free || (e.pointerType && e.pointerType !== 'mouse')) return; if (flight.locked) pick(cam.fwd[0], cam.fwd[1], cam.fwd[2]); else canvas.requestPointerLock?.()?.catch?.(() => {}); };
+  canvas.onclick = (e) => { if (!body.classList.contains('fly') || MOBILE || flight.free || (e.pointerType && e.pointerType !== 'mouse')) return; if (flight.locked) { if (e.detail >= 2 && target.on) { flyRow(target.row); flash(target.name); } else pick(cam.fwd[0], cam.fwd[1], cam.fwd[2]); } else canvas.requestPointerLock?.()?.catch?.(() => {}); };
   // viewpoints and save points (kept in this browser only)
   POSES.forEach((p, i) => { const b = document.createElement('button'); b.textContent = p.name; b.onclick = () => { cancelGoto(); halt(); freshNight(); setPose(i); state.snap = 1; launch(); flash(p.name); }; $('vp').append(b); });
   let saves = []; try { saves = JSON.parse(localStorage.starhopperSaves || '[]'); } catch {}
@@ -790,7 +790,7 @@ async function main() {
       // while the quasars are drawn, one line says why they stop at straight edges: the survey's footprint, not the universe's
       $('hqr').hidden = !qso.on() || !!state.skip.qso;
       if (show.sound) updateSound(Math.max(0, Math.min(1, flight.speed / Math.max(flight.context, 1e-12) / 6)), fromSol < 0.01 ? 0 : fromSol < 1500 ? 1 : fromMW < 60000 ? 2 : fromMW < 1.6e6 ? 3 : 4, Math.max(0, Math.min(1, 1 - Math.log10(Math.max(stars.near.dist, 1e-6) / 1e-4) / 4)));
-      if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; }
+      if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; $('tbk').classList.toggle('on', !flight.goto); }
       if (showPerf) {
         const s = stars.stats(), g2 = galPts.stats(), hz = 1 / pacer.native;
         vertCount();
