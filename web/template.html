@@ -59,6 +59,7 @@ body.e #s { color: #ffb4a8; } body.e #bar, body.e #go { display: none; }
 #foot { margin-top: 16px; font-size: 11px; color: var(--dim); } #foot a { color: inherit; }
 #menu { position: fixed; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); padding: 8px 12px; display: none; z-index: 4; backdrop-filter: blur(4px); }
 @media (pointer: coarse) { body.fly #menu { display: block; } #kd { display: none; } }
+@media (pointer: fine) { body.fly:not(.cap) #menu { display: block; } }
 #ctx { position: fixed; z-index: 6; min-width: 170px; padding: 10px 12px; background: #06080ce0; border: 1px solid #ffffff22; border-radius: 12px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 #ctxn { margin-bottom: 8px; font-size: 13px; color: var(--acc); }
 #ctx button { appearance: none; font: inherit; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--fg); background: #ffffff14; border: 0; border-radius: 999px; padding: 9px 14px; margin-right: 6px; }
@@ -81,7 +82,8 @@ body.fly #thr { display: block; }
 @media (pointer: coarse) { body.fly #cz { display: block; } body.fly #joy { display: block; } }
 @media (pointer: fine) { #thr { width: 44px; } #thr b { width: 26px; height: 26px; margin: -13px 0 0 -13px; } }
 #xh { display: none; position: fixed; z-index: 3; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none; opacity: .55; background: linear-gradient(#fff, #fff) 50% 50% / 14px 1px no-repeat, linear-gradient(#fff, #fff) 50% 50% / 1px 14px no-repeat; mix-blend-mode: difference; }
-@media (pointer: fine) { body.fly.cap #xh { display: block; } body.fly:not(.cap) canvas { cursor: grab; } }
+@media (pointer: fine) { body.fly.cap #xh { display: block; } body.fly:not(.cap) canvas { cursor: grab; } body.fly.cap #tbk.on { display: inline; } }
+#tbk { display: none; font: inherit; font-size: 10px; letter-spacing: .08em; color: var(--dim); opacity: .7; white-space: nowrap; }
 @media (pointer: coarse) { #tg button[data-k="capture"] { display: none; } }
 #tc { display: none; position: fixed; z-index: 4; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); align-items: center; gap: 4px; padding: 4px 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dim); background: #06080cb0; border: 1px solid #ffffff1c; border-radius: 999px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); white-space: nowrap; }
 body.fly #tc { display: flex; }
@@ -171,7 +173,7 @@ body.fly #tb.on { display: flex; }
 <div id="info"><button id="infx" aria-label="Close">&times;</button><h2 id="infn"></h2><dl id="inff"></dl><p id="infl"></p><div id="infw"></div></div>
 <div id="arr"><i></i></div>
 <div id="xh"></div>
-<div id="tb"><span id="tbn"></span><button id="tbi" aria-label="About this object">i</button><button id="tbgo">Fly there</button><button id="tblk" aria-label="Keep facing the target and circle it">Lock</button><button id="tbx" aria-label="Clear the target">&times;</button></div>
+<div id="tb"><span id="tbn"></span><button id="tbi" aria-label="About this object">i</button><button id="tbgo">Fly there</button><kbd id="tbk">Enter</kbd><button id="tblk" aria-label="Keep facing the target and circle it">Lock</button><button id="tbx" aria-label="Clear the target">&times;</button></div>
 <div id="ctx" hidden><div id="ctxn"></div><button id="ctxgo">Fly here</button><button id="ctxno">Just target</button></div>
 <button id="x" hidden aria-label="Back to the flight">&times;</button>
 <div id="veil"><div id="card">
@@ -181,8 +183,8 @@ body.fly #tb.on { display: flex; }
 <div id="bar"><div id="b"></div></div>
 <div id="s">Starting up</div>
 <details id="kd"><summary>Controls</summary><div id="keys">
-<kbd>W A S D</kbd><span>fly</span><kbd>Mouse</kbd><span>look</span><kbd>R / F</kbd><span>up / down</span><kbd>Q / E</kbd><span>roll</span>
-<kbd>Scroll</kbd><span>throttle: it stays where you leave it, shown on the right edge (two fingers on a trackpad)</span><kbd>Space</kbd><span>stop</span><kbd>+ &minus;</kbd><span>how fast W and S go</span><kbd>Shift / Ctrl</kbd><span>&times;10 / &divide;10</span><kbd>Drag</kbd><span>look around</span><kbd>Click</kbd><span>target what you click (double click: fly there)</span><kbd>, . T /</kbd><span>the clock: slower, faster (with Shift, by a whole unit), pause, back to now</span><kbd>V</kbd><span>speed streaks on or off</span><kbd>I</kbd><span>about the target</span><kbd>G</kbd><span>fly to the target</span><kbd>O</kbd><span>lock on to it: sideways keys circle it</span><kbd>1 &ndash; 8</kbd><span>viewpoints</span><kbd>0</kbd><span>back to Earth (or Home)</span><kbd>L N X P</kbd><span>lines, names, exoplanet hosts, fill</span><kbd>M</kbd><span>sound</span><kbd>[ ]</kbd><span>exposure</span><kbd>Tab / H</kbd><span>hide panel / frame stats</span><kbd>Esc</kbd><span>this menu, and back to the flight</span>
+<kbd>W A S D</kbd><span>fly</span><kbd>Mouse / Arrows</kbd><span>look</span><kbd>R / F</kbd><span>up / down</span><kbd>Q / E</kbd><span>roll</span>
+<kbd>Scroll</kbd><span>throttle: it stays where you leave it, shown on the right edge (two fingers on a trackpad)</span><kbd>Space</kbd><span>stop</span><kbd>+ &minus;</kbd><span>how fast W and S go</span><kbd>Shift / Ctrl</kbd><span>&times;10 / &divide;10</span><kbd>Drag</kbd><span>look around</span><kbd>Click</kbd><span>target what you click (double click, or Enter: fly there)</span><kbd>, . T /</kbd><span>the clock: slower, faster (with Shift, by a whole unit), pause, back to now</span><kbd>V</kbd><span>speed streaks on or off</span><kbd>I</kbd><span>about the target</span><kbd>G / Enter</kbd><span>fly to the target</span><kbd>O</kbd><span>lock on to it: sideways keys circle it</span><kbd>1 &ndash; 8</kbd><span>viewpoints</span><kbd>0</kbd><span>back to Earth (or Home)</span><kbd>L N X P</kbd><span>lines, names, exoplanet hosts, fill</span><kbd>M</kbd><span>sound</span><kbd>[ ]</kbd><span>exposure</span><kbd>Tab / H</kbd><span>hide panel / frame stats</span><kbd>Esc</kbd><span>this menu, and back to the flight</span>
 </div></details>
 <div id="tk">Drag the sky to look around &middot; Right edge: push up to fly forward, pull down to back away &middot; Hold button: keep that speed<br>Bottom-left ring: slide sideways, up or down &middot; Two fingers: spread or pinch to fly, twist to roll<br>Tap: target, then Fly there &middot; Double tap: fly there at once &middot; Long press: go-to menu</div>
 <div id="fw"><input id="find" type="search" enterkeyhint="search" placeholder="Find a star, planet, nebula or galaxy: Vega, Saturn, M 42, Andromeda ..." autocomplete="off" autocapitalize="off" spellcheck="false"><button id="fx" type="button" aria-label="Clear search" hidden>&times;</button></div>
