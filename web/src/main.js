@@ -24,6 +24,7 @@ import { initCmb } from './cmb.js';
 import { initQuasars } from './quasars.js';
 import { createPacer } from './pace.js';
 import { rank } from './search.js';
+import { encode as encodeShare, decode as decodeShare, TOGGLES as SHARE_TOGGLES, PAUSED as SHARE_PAUSED } from './share.js';
 
 const body = document.body, canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -459,6 +460,41 @@ async function main() {
   }
   $('tbx').onclick = () => { cancelGoto(); pick(0, 0, 0); };
   $('ctxno').onclick = () => { $('ctx').hidden = true; flight.menu = false; };
+  // ---- shareable view links (share.js): the link carries the state, the screenshot is the current frame with the address stamped on
+  const shareUrl = () => {
+    const named = target.on && rank(index, target.name, 1)[0]?.[1] === target.name;
+    return location.origin + location.pathname + '#' + encodeShare({ p: [cam.p[0], cam.p[1], cam.p[2]], q: [cam.q[0], cam.q[1], cam.q[2], cam.q[3]], jd: simJd, rate: rateI === PAUSE ? SHARE_PAUSED : rateI, show, target: named ? target.name : undefined });
+  };
+  const shareShot = async () => {
+    const img = new Image(); img.src = await capture(); await img.decode();
+    const c = document.createElement('canvas'), w = c.width = img.naturalWidth, h = c.height = img.naturalHeight, g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const f = Math.max(13, Math.round(w * 0.012)); g.font = `${f}px system-ui, sans-serif`; g.textAlign = 'right'; g.textBaseline = 'bottom';
+    g.shadowColor = '#000'; g.shadowBlur = f * 0.5; g.fillStyle = '#ffffffb0'; g.fillText('starhopper.julienb.au', w - f, h - f * 0.8);
+    return new Promise((r) => c.toBlob(r, 'image/png'));
+  };
+  let shareObj = '';
+  $('shb').onclick = async () => {
+    const url = shareUrl(); let blob = null;
+    try { blob = await shareShot(); } catch {}
+    const file = blob && new File([blob], 'starhopper.png', { type: 'image/png' });
+    if (file && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ title: 'Starhopper', text: 'A view from Starhopper', url, files: [file] }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }   // the visitor closed the share sheet: nothing more to do
+    }
+    try { await navigator.clipboard.writeText(url); flash('Link copied'); } catch { prompt('Copy this link', url); }
+    if (blob) { if (shareObj) URL.revokeObjectURL(shareObj); shareObj = URL.createObjectURL(blob); $('shd').href = shareObj; $('shd').hidden = false; }
+  };
+  // opening a link: the same steps as a saved view, plus the clock, the display toggles and the target. The toggles
+  // are applied to this visit only: they are never written to the visitor's own saved preferences.
+  const openShared = (v) => {
+    cancelGoto(); halt(); cam.p.set(v.p); cam.q.set(v.q); basis(); state.snap = 1;
+    SHARE_TOGGLES.forEach((k) => { if (k in show) show[k] = v.show[k]; }); syncToggles();
+    if (Math.abs(v.jd - 2451545) <= JD_SPAN) { simJd = v.jd; bodies.setTime(simJd); nightStale = true; setRate(v.rate === SHARE_PAUSED ? PAUSE : v.rate); clockAt = 0; }
+    sharedTarget = v.target || '';   // the stars join the search index later, so the target is looked up once they are in
+  };
+  let sharedTarget = '';
+  { const v = decodeShare(location.hash); if (v) openShared(v); }
   $('svb').onclick = save;
   $('svn').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') save(); });
   drawSaves();
@@ -825,6 +861,7 @@ async function main() {
   try { localStorage.removeItem('starhopperLoad'); } catch {}
   if (params.has('auto')) body.classList.add('fly');
   await extras.catch((e) => console.error(e));
+  if (sharedTarget) { const hit = rank(index, sharedTarget, 1)[0]; if (hit && hit[1] === sharedTarget) setTarget(hit); }
   // hooks for the tests, the benchmark and screenshots
   // scripted fly-through of all eight viewpoints (about 90 s); resolves with frame and GPU time statistics
   // fly to a viewpoint and arrive looking the way it looks
