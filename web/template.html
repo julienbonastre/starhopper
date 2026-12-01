@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#000">
+<meta property="og:title" content="Starhopper: fly through the real universe">
+<meta property="og:description" content="A WebGPU fly-through of real star, galaxy and quasar catalogues, from Earth's night sky out to the cosmic web. Free, in your browser.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://starhopper.julienb.au/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Starhopper: fly through the real universe">
+<meta name="twitter:description" content="A WebGPU fly-through of real star, galaxy and quasar catalogues, from Earth's night sky out to the cosmic web.">
 <title>Starhopper</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23000'/%3E%3Ccircle cx='8' cy='8' r='2.4' fill='%23fff'/%3E%3C/svg%3E">
 <style>
@@ -50,11 +57,12 @@ body.e #s { color: #ffb4a8; } body.e #bar, body.e #go { display: none; }
 #cr { margin-top: 14px; font-size: 11px; color: var(--dim); text-align: left; } #cr summary { cursor: pointer; text-align: center; } #crb p { margin: 8px 0 0; } #crb a { color: inherit; }
 #lv, #vp, #sv { margin-top: 12px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 #svn { flex: 1; min-width: 0; font: inherit; font-size: 12px; color: var(--fg); background: #ffffff10; border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; outline: none; -webkit-user-select: text; user-select: text; }
+#sh { margin-top: 12px; display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; } #sh a { font-size: 11px; color: var(--dim); }
 #svl { margin-top: 6px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 #svl span { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 #svl button { appearance: none; font: inherit; font-size: 11px; color: var(--fg); background: none; border: 0; padding: 5px 10px; cursor: pointer; }
 #svl button + button { color: var(--dim); border-left: 1px solid var(--line); padding: 5px 9px; }
-#lv button, #tg button, #vp button, #sv button, #menu { appearance: none; font: inherit; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
+#lv button, #tg button, #vp button, #sv button, #sh button, #menu { appearance: none; font: inherit; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
 #lv button.on, #tg button.on { color: #000; background: var(--fg); border-color: var(--fg); }
 #foot { margin-top: 16px; font-size: 11px; color: var(--dim); } #foot a { color: inherit; }
 #menu { position: fixed; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); padding: 8px 12px; display: none; z-index: 4; backdrop-filter: blur(4px); }
@@ -191,6 +199,7 @@ body.fly #tb.on { display: flex; }
 <div id="vp"></div>
 <div id="sv"><input id="svn" type="text" maxlength="40" placeholder="Name this place to save it" autocomplete="off" spellcheck="false"><button id="svb">Save</button></div>
 <div id="svl"></div>
+<div id="sh"><button id="shb" type="button">Share this view</button><a id="shd" hidden download="starhopper.png">Download image</a></div>
 <div id="lv"><button data-l="auto">Auto</button><button data-l="0">High</button><button data-l="1">Medium</button><button data-l="2">Low</button></div>
 <details id="cr"><summary>Data and credits</summary><div id="crb"></div></details>
 <div id="foot">Real catalogue data. <a href="https://github.com/julienbonastre/starhopper" target="_blank" rel="noopener">Source and credits</a><br><span id="ver"></span></div>
