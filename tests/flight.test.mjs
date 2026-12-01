@@ -49,3 +49,18 @@ test('a fly-to started with the scroll throttle pulled back still arrives', () =
   assert.equal(flight.thr, -0.5);
   cancelGoto(); flight.thr = 0;
 });
+
+// Enter flies to the target; a second click of a double click in pointer lock must not let the target go
+import { readFileSync as readSrc } from 'node:fs';
+test('Enter flies to the target, the hint is desktop-and-captured only, and a double click does not deselect', () => {
+  const m = readSrc('web/src/main.js', 'utf8'), h = readSrc('web/template.html', 'utf8');
+  assert.match(m, /code === 'KeyG' \|\| \(code === 'Enter' && body\.classList\.contains\('fly'\) && document\.activeElement\?\.tagName !== 'BUTTON'\)/);
+  assert.match(m, /e\.detail >= 2\) \{ if \(!target\.on\) pick\(/);
+  assert.match(h, /@media \(pointer: fine\) \{.*body\.fly\.cap #tbk\.on \{ display: inline; \}/);
+  assert.match(h, /#tbk \{ display: none;/);
+});
+
+test('Enter or Space launches from the start page', () => {
+  const m = readSrc('web/src/main.js', 'utf8');
+  assert.match(m, /\(code === 'Enter' \|\| code === 'Space'\) && !body\.classList\.contains\('fly'\)\) \{ if \(!\$\('go'\)\.disabled/);
+});
