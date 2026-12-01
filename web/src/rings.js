@@ -37,6 +37,8 @@ export const CLASSES = [4, 3, 2];          // size classes drawn per detail leve
 export const WAKE_M = 75, WAKE_R_KM = 105000, WAKE_PITCH = 21, WAKE_AMP = 0.85;   // spacing (m) at a radius (km), growing with radius; slant (degrees); depth
 export const CONTRAST = 1.2;               // how much darker the sheet between resolved chunks is, and the chunks brighter, where all are resolved
 export const SQUASH = 0.4;                 // a chunk is up to this much shorter along two of its own axes
+export const THIN = 0.92;                   // how much of the sheet's opacity goes where chunks have taken over: the sky shows between them
+export const OCC = 0.75;                   // most of its light a chunk at the bottom of a dense layer loses when the Sun is low
 export const AMB = 0.2;                    // light a chunk gets from all round (the rest of the ring), against 1 from the Sun
 export const MEAN_MIN = 0.42;              // a chunk is drawn as bright as the sheet on average, down to this mean of its own shading
 export const D_GONE = 3.2;                 // a size class is gone when its largest chunk is this many CSS pixels across
@@ -106,23 +108,58 @@ fn band(r: f32, a: f32, b: f32, w: f32) -> f32 { return smoothstep(a - w, a + w,
 // with the Encke gap and the Keeler gap at its edge. r in planet radii, fw the footprint of a pixel in planet radii.
 // Returns albedo colour (rgb) and opacity (a); ringlets are noise that fades out as they shrink below a pixel.
 fn ringProf(r: f32, fw: f32) -> vec4f {
-  let km = r * 58232.0; let fk = fw * 58232.0; let w = max(fk * 0.7, 12.0);
+  let km = r * 58232.0; let fk = fw * 58232.0; let w = max(fk * 0.6, 12.0);
   let fine = 1.0 / (1.0 + fk / 250.0);
   let rl = (vn1(km / 330.0) - 0.5) * 0.9 + (vn1(km / 71.0 + 13.0) - 0.5) * 0.6 + (hash1(floor(km / 28.0)) - 0.5) * 0.35;
+  // broad bands, a few hundred to a few thousand km wide: what a ring a few hundred pixels across shows of its ringlets.
+  // Each fades as it drops below a pixel, so it is never a shimmer.
+  let m1 = 1.0 / (1.0 + fk / 1400.0); let m2 = 1.0 / (1.0 + fk / 520.0);
+  let mb = (vn1(km / 3300.0 + 5.0) - 0.5) * 1.0 + (vn1(km / 1300.0 + 29.0) - 0.5) * 0.9 * m1 + (vn1(km / 520.0 + 51.0) - 0.5) * 0.8 * m2;
   let c = band(km, 74658.0, 92000.0, w);
   let b = band(km, 92000.0, 117580.0, w);
   let cd = band(km, 117580.0, 122170.0, w);
   let a = band(km, 122170.0, 136775.0, w);
-  var al = c * (0.07 + 0.09 * smoothstep(80000.0, 92000.0, km)) * (1.0 + 1.2 * rl * fine);
-  al += b * (0.55 + 0.42 * smoothstep(92000.0, 101000.0, km) - 0.12 * smoothstep(112000.0, 117580.0, km)) * (1.0 + 0.22 * rl * fine);
+  var al = c * (0.07 + 0.09 * smoothstep(80000.0, 92000.0, km)) * (1.0 + 1.2 * rl * fine + 0.9 * mb);
+  al += b * (0.55 + 0.42 * smoothstep(92000.0, 101000.0, km) - 0.12 * smoothstep(112000.0, 117580.0, km)) * (1.0 + 0.22 * rl * fine + 0.18 * mb);
   al += cd * (0.05 + 0.2 * exp(-pow((km - 119900.0) / 500.0, 2.0)) + 0.08 * smoothstep(0.0, 1.0, 1.0 - abs(km - 118000.0) / 250.0)) * (1.0 + 0.8 * rl * fine);
-  let gap = band(km, 133423.0, 133745.0, w) + band(km, 136480.0, 136530.0, w);
-  al += a * 0.58 * (1.0 - 0.93 * clamp(gap, 0.0, 1.0)) * (1.0 + 0.5 * rl * fine) * (1.0 - 0.25 * smoothstep(130000.0, 122170.0, km));
+  // the gaps are never narrower than a pixel and a half, so that a gap a fraction of a pixel wide is still a line
+  let ge = max(0.0, fk * 0.45 - 160.0);
+  let gap = band(km, 133423.0 - ge, 133745.0 + ge, w) + band(km, 136480.0 - ge * 0.5, 136530.0 + ge * 0.5, w);
+  al += a * 0.58 * (1.0 - 0.95 * clamp(gap, 0.0, 1.0)) * (1.0 + 0.5 * rl * fine + 0.3 * mb) * (1.0 - 0.25 * smoothstep(130000.0, 122170.0, km));
   al = clamp(al, 0.0, 1.0);
-  // colour: the C ring is dusky grey, the B ring warm and bright, the A ring a little cooler
-  let cc = vec3f(0.52, 0.47, 0.42) * 0.8; let bc = vec3f(0.86, 0.75, 0.58); let ac = vec3f(0.78, 0.71, 0.60);
-  let col = mix(mix(cc, bc, smoothstep(88000.0, 96000.0, km)), ac, smoothstep(116000.0, 123000.0, km)) * (1.0 + 0.12 * rl * fine);
+  // colour: the C ring is dark and dusky grey, the B ring warm and the brightest, its inner part dimmer, the A ring greyer
+  // and dimmer; the light it sends back follows the ringlets' density
+  let cc = vec3f(0.52, 0.47, 0.42) * 0.62; let bc = vec3f(0.95, 0.81, 0.60); let ac = vec3f(0.66, 0.61, 0.54);
+  var col = mix(mix(cc, bc, smoothstep(88000.0, 96000.0, km)), ac, smoothstep(116000.0, 123000.0, km));
+  col *= (1.0 + 0.12 * rl * fine) * (1.0 + 0.5 * mb * smoothstep(0.1, 0.5, al)) * (1.0 - 0.22 * (1.0 - smoothstep(92000.0, 100000.0, km)) * b) * (0.74 + 0.26 * smoothstep(0.1, 0.9, al));
   return vec4f(col, al);
+}
+// Grain on the sheet from a few kilometres down to a few hundred metres, for the stretch between the distance where the
+// broad bands are all there is and the distance where chunks of ice begin: radial streaks (ringlets) at four scales,
+// and clumps in the plane at three, each faded out as it drops below about two pixels. Returns about -1 to 1. hit is
+// in planet radii, from the centre, in the ring plane; pole is its normal; fw a pixel's footprint in planet radii.
+fn hu(c: vec2i) -> f32 {
+  var h = (u32(c.x) * 0x9E3779B1u) ^ (u32(c.y) * 0x85EBCA77u); h ^= h >> 15u; h *= 0x2C1B3C6Du; h ^= h >> 12u; h *= 0x297A2D39u; h ^= h >> 15u;
+  return f32(h >> 8u) * (1.0 / 16777216.0);
+}
+fn vn2(p: vec2f) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f); let c = vec2i(i);
+  return mix(mix(hu(c), hu(c + vec2i(1, 0)), u.x), mix(hu(c + vec2i(0, 1)), hu(c + vec2i(1, 1)), u.x), u.y);
+}
+fn ringGrain(hit: vec3f, pole: vec3f, fw: f32) -> f32 {
+  let ex = normalize(cross(pole, select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(pole.z) > 0.9))); let ey = cross(pole, ex);
+  let p = vec2f(dot(hit, ex), dot(hit, ey)) * 58232.0; let rk = length(p); let fk = fw * 58232.0 * 2.0;
+  var g = 0.0;
+  g += (vn2(vec2f(rk / 14.0, 1.0)) - 0.5) * 0.8 / (1.0 + fk * fk / 196.0);
+  g += (vn2(vec2f(rk / 3.6, 2.0)) - 0.5) * 0.9 / (1.0 + fk * fk / 13.0);
+  g += (vn2(vec2f(rk / 0.9, 3.0)) - 0.5) * 1.1 / (1.0 + fk * fk / 0.81);
+  g += (vn2(vec2f(rk / 0.24, 4.0)) - 0.5) * 1.2 / (1.0 + fk * fk / 0.058);
+  g += (vn2(vec2f(rk / 0.1, 5.0)) - 0.5) * 1.2 / (1.0 + fk * fk / 0.01);
+  g += (vn2(p / 1.6 + 17.0) - 0.5) * 0.4 / (1.0 + fk * fk / 2.6);
+  g += (vn2(p / 0.5 + 41.0) - 0.5) * 0.5 / (1.0 + fk * fk / 0.25);
+  g += (vn2(p / 0.16 + 77.0) - 0.5) * 0.6 / (1.0 + fk * fk / 0.026);
+  g += (vn2(p / 0.08 + 93.0) - 0.5) * 0.7 / (1.0 + fk * fk / 0.0064);
+  return clamp(g * 0.85, -1.0, 1.0);
 }
 // The planet's shadow on the ring plane at hit (planet radii from the centre), 1 in sunlight and 0 in the umbra. The
 // globe is an oblate ellipsoid (flattening 0.098), so the ring plane cuts its shadow cylinder in an ellipse. The edge
@@ -149,6 +186,9 @@ ${level.slice(0, CLASSES[q]).map((L) => `  g = ${f(L.s)} * (rc - 2.0); x = 1.0 -
 // The opacity the smooth sheet keeps there: the chunks and what is left of the sheet together let through what the
 // sheet alone did.
 fn ringResidual(al: f32, tp: f32) -> f32 { return 1.0 - min(1.0, (1.0 - al) / tp); }
+// Where chunks have taken over, the sheet thins as well: between them the eye sees through to what is behind the ring
+// (sky, the planet, more ice), and the chunks are what hides it.
+fn ringThin(al: f32, tp: f32) -> f32 { return al * (1.0 - ${THIN} * (1.0 - tp)); }
 // Between the chunks the eye goes deeper into the ring, where less sunlight reaches, and the chunks are what catches
 // it: the sheet behind them is dimmed by ringDeep and they are brightened by ringTop, in step, so that a patch of ring
 // sends out the light it did as a smooth sheet.
@@ -255,7 +295,11 @@ fn unit(h: u32) -> f32 { return f32(h >> 8u) * (1.0 / 16777216.0); }
   let l = S.sun; let ls = dot(l, S.pole); let sunF = 0.25 + 0.75 * abs(ls);
   let shade = ringShade((S.ex * pk.x + S.ey * pk.y) / ${f(R_KM)}, l, S.pole, 0.0);
   let through = (0.06 + 1.1 * pr.a * (1.0 - pr.a)) * sunF;
-  let direct = mix(through, sunF, S.fade.z) * shade; let glow = ${SHADOW_FLOOR} * sunF * (1.0 - shade);
+  // a cheap stand-in for chunks shading one another: the deeper in the layer, the denser the ring there, and the lower the
+  // Sun, the more of the light is taken by the chunks above and toward the Sun
+  let depth = 0.5 - 0.5 * clamp((z + S.fade.w) * sign(ls) / ${f(THICK / 2)}, -1.0, 1.0);
+  let occ = depth * smoothstep(0.05, 0.6, pr.a) * (1.0 - smoothstep(0.1, 0.6, abs(ls))) * (0.65 + 0.35 * (0.5 + 0.5 * streak));
+  let direct = mix(through, sunF * (1.0 - ${OCC} * occ), S.fade.z) * shade; let glow = ${SHADOW_FLOOR} * sunF * (1.0 - shade);
   let vd = w / d;
   // the mean over the visible face of a sphere lit at this phase angle: the chunk is drawn brighter or darker around it
   let ca = clamp(dot(l, -vd), -1.0, 1.0); let ph = acos(ca);
