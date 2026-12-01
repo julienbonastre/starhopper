@@ -24,6 +24,7 @@ import { initCmb } from './cmb.js';
 import { initQuasars } from './quasars.js';
 import { createPacer } from './pace.js';
 import { rank } from './search.js';
+import { encode as encodeShare, decode as decodeShare, TOGGLES as SHARE_TOGGLES, PAUSED as SHARE_PAUSED } from './share.js';
 
 const body = document.body, canvas = $('c');
 const params = new URLSearchParams(location.search);
@@ -187,12 +188,14 @@ async function main() {
   const E_MAX = 2 * Math.PI * 2.6 * 26 * 26;             // energy at which a star sprite stops growing
 
   initInput(canvas, (code, shifted) => {
+    // on the start page (or the menu, where the button reads Resume) Enter or Space is the Launch button, unless another control has the focus
+    if ((code === 'Enter' || code === 'Space') && !body.classList.contains('fly')) { if (!$('go').disabled && !/^(BUTTON|SUMMARY|SELECT|A)$/.test(document.activeElement?.tagName || '')) launch(); return; }
     if (code === 'KeyH') { showPerf = !showPerf; $('perf').hidden = !showPerf; }
     else if (code === 'Home' || code === 'Digit0') { going = bodyRow[3]; flyTo(bodies.pos(3, 0), bodies.pos(3, 1), bodies.pos(3, 2), bodies.radius(3) * 4, 6); flash('Home: the Earth'); }
     else if (code === 'KeyO') { setLock(!flight.lock); if (target.on) flash(flight.lock ? 'Locked on to ' + target.name : 'Lock released'); }
     else if (code === 'Comma') stepRate(-1, shifted); else if (code === 'Period') stepRate(1, shifted); else if (code === 'Slash') clockNow(); else if (code === 'KeyT') togglePause();
     else if (code === 'KeyI') { if (target.on) showInfo(!$('info').classList.contains('on')); }
-    else if (code === 'KeyG') { if (target.on) { flyRow(target.row); flash(target.name); } }
+    else if (code === 'KeyG' || (code === 'Enter' && body.classList.contains('fly') && document.activeElement?.tagName !== 'BUTTON')) { if (target.on) { flyRow(target.row); flash(target.name); } }
     else if (code === 'Touch') $('ctx').hidden = true;
     else if (code === 'Tap' || code === 'DoubleTap' || code === 'Hold') {
       const nx = flight.tapX / innerWidth * 2 - 1, ny = 1 - flight.tapY / innerHeight * 2, f = 1 / Math.tan(cam.fov / 2), asp = innerWidth / innerHeight;
@@ -351,7 +354,7 @@ async function main() {
   $('cz').onclick = () => { flight.cruise = !flight.cruise; $('cz').classList.toggle('on', flight.cruise); if (!flight.cruise) flight.thr = 0; flash(flight.cruise ? 'Holding speed' : 'Speed released'); };
   // a click looks at what is dead ahead (the pointer is locked to the view) and targets it
   // (a mouse click only: the click a phone makes up after a tap must not lock the pointer, which swallows every touch after it)
-  canvas.onclick = (e) => { if (!body.classList.contains('fly') || MOBILE || flight.free || (e.pointerType && e.pointerType !== 'mouse')) return; if (flight.locked) pick(cam.fwd[0], cam.fwd[1], cam.fwd[2]); else canvas.requestPointerLock?.()?.catch?.(() => {}); };
+  canvas.onclick = (e) => { if (!body.classList.contains('fly') || MOBILE || flight.free || (e.pointerType && e.pointerType !== 'mouse')) return; if (flight.locked) { if (e.detail >= 2) { if (!target.on) pick(cam.fwd[0], cam.fwd[1], cam.fwd[2]); if (target.on) { flyRow(target.row); flash(target.name); } } else pick(cam.fwd[0], cam.fwd[1], cam.fwd[2]); } else canvas.requestPointerLock?.()?.catch?.(() => {}); };
   // viewpoints and save points (kept in this browser only)
   POSES.forEach((p, i) => { const b = document.createElement('button'); b.textContent = p.name; b.onclick = () => { cancelGoto(); halt(); freshNight(); setPose(i); state.snap = 1; launch(); flash(p.name); }; $('vp').append(b); });
   let saves = []; try { saves = JSON.parse(localStorage.starhopperSaves || '[]'); } catch {}
@@ -457,6 +460,41 @@ async function main() {
   }
   $('tbx').onclick = () => { cancelGoto(); pick(0, 0, 0); };
   $('ctxno').onclick = () => { $('ctx').hidden = true; flight.menu = false; };
+  // ---- shareable view links (share.js): the link carries the state, the screenshot is the current frame with the address stamped on
+  const shareUrl = () => {
+    const named = target.on && rank(index, target.name, 1)[0]?.[1] === target.name;
+    return location.origin + location.pathname + '#' + encodeShare({ p: [cam.p[0], cam.p[1], cam.p[2]], q: [cam.q[0], cam.q[1], cam.q[2], cam.q[3]], jd: simJd, rate: rateI === PAUSE ? SHARE_PAUSED : rateI, show, target: named ? target.name : undefined });
+  };
+  const shareShot = async () => {
+    const img = new Image(); img.src = await capture(); await img.decode();
+    const c = document.createElement('canvas'), w = c.width = img.naturalWidth, h = c.height = img.naturalHeight, g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const f = Math.max(13, Math.round(w * 0.012)); g.font = `${f}px system-ui, sans-serif`; g.textAlign = 'right'; g.textBaseline = 'bottom';
+    g.shadowColor = '#000'; g.shadowBlur = f * 0.5; g.fillStyle = '#ffffffb0'; g.fillText('starhopper.julienb.au', w - f, h - f * 0.8);
+    return new Promise((r) => c.toBlob(r, 'image/png'));
+  };
+  let shareObj = '';
+  $('shb').onclick = async () => {
+    const url = shareUrl(); let blob = null;
+    try { blob = await shareShot(); } catch {}
+    const file = blob && new File([blob], 'starhopper.png', { type: 'image/png' });
+    if (file && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ title: 'Starhopper', text: 'A view from Starhopper', url, files: [file] }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }   // the visitor closed the share sheet: nothing more to do
+    }
+    try { await navigator.clipboard.writeText(url); flash('Link copied'); } catch { prompt('Copy this link', url); }
+    if (blob) { if (shareObj) URL.revokeObjectURL(shareObj); shareObj = URL.createObjectURL(blob); $('shd').href = shareObj; $('shd').hidden = false; }
+  };
+  // opening a link: the same steps as a saved view, plus the clock, the display toggles and the target. The toggles
+  // are applied to this visit only: they are never written to the visitor's own saved preferences.
+  const openShared = (v) => {
+    cancelGoto(); halt(); cam.p.set(v.p); cam.q.set(v.q); basis(); state.snap = 1;
+    SHARE_TOGGLES.forEach((k) => { if (k in show) show[k] = v.show[k]; }); syncToggles();
+    if (Math.abs(v.jd - 2451545) <= JD_SPAN) { simJd = v.jd; bodies.setTime(simJd); nightStale = true; setRate(v.rate === SHARE_PAUSED ? PAUSE : v.rate); clockAt = 0; }
+    sharedTarget = v.target || '';   // the stars join the search index later, so the target is looked up once they are in
+  };
+  let sharedTarget = '';
+  { const v = decodeShare(location.hash); if (v) openShared(v); }
   $('svb').onclick = save;
   $('svn').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') save(); });
   drawSaves();
@@ -792,7 +830,7 @@ async function main() {
       // while the quasars are drawn, one line says why they stop at straight edges: the survey's footprint, not the universe's
       $('hqr').hidden = !qso.on() || !!state.skip.qso;
       if (show.sound) updateSound(Math.max(0, Math.min(1, flight.speed / Math.max(flight.context, 1e-12) / 6)), fromSol < 0.01 ? 0 : fromSol < 1500 ? 1 : fromMW < 60000 ? 2 : fromMW < 1.6e6 ? 3 : 4, Math.max(0, Math.min(1, 1 - Math.log10(Math.max(stars.near.dist, 1e-6) / 1e-4) / 4)));
-      if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; }
+      if (target.on) { const td = Math.hypot(target.x - cam.p[0], target.y - cam.p[1], target.z - cam.p[2]); $('ht').textContent = target.name + '  ' + fmtDist(td); $('tbn').textContent = target.name + '  ' + fmtDist(td); $('tbgo').textContent = flight.goto ? 'Stop' : 'Fly there'; $('tbk').classList.toggle('on', !flight.goto); }
       if (showPerf) {
         const s = stars.stats(), g2 = galPts.stats(), hz = 1 / pacer.native;
         vertCount();
@@ -823,6 +861,7 @@ async function main() {
   try { localStorage.removeItem('starhopperLoad'); } catch {}
   if (params.has('auto')) body.classList.add('fly');
   await extras.catch((e) => console.error(e));
+  if (sharedTarget) { const hit = rank(index, sharedTarget, 1)[0]; if (hit && hit[1] === sharedTarget) setTarget(hit); }
   // hooks for the tests, the benchmark and screenshots
   // scripted fly-through of all eight viewpoints (about 90 s); resolves with frame and GPU time statistics
   // fly to a viewpoint and arrive looking the way it looks
