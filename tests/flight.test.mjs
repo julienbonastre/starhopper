@@ -54,8 +54,8 @@ test('a fly-to started with the scroll throttle pulled back still arrives', () =
 import { readFileSync as readSrc } from 'node:fs';
 test('Enter flies to the target, the hint is desktop-and-captured only, and a double click does not deselect', () => {
   const m = readSrc('web/src/main.js', 'utf8'), h = readSrc('web/template.html', 'utf8');
-  assert.match(m, /code === 'KeyG' \|\| \(code === 'Enter' && body\.classList\.contains\('fly'\)\)/);
-  assert.match(m, /e\.detail >= 2 && target\.on\) \{ flyRow\(target\.row\)/);
+  assert.match(m, /code === 'KeyG' \|\| \(code === 'Enter' && body\.classList\.contains\('fly'\) && document\.activeElement\?\.tagName !== 'BUTTON'\)/);
+  assert.match(m, /e\.detail >= 2\) \{ if \(!target\.on\) pick\(/);
   assert.match(h, /@media \(pointer: fine\) \{.*body\.fly\.cap #tbk\.on \{ display: inline; \}/);
   assert.match(h, /#tbk \{ display: none;/);
 });
