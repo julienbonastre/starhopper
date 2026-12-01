@@ -872,9 +872,11 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     // spheroid has outside it is summed without sampling (see bulgeRay): before the slab, behind it, or all the way
     // where the ray misses it. (outK: only for a camera that is itself outside the slab or the galaxy. From within,
     // the sky is as it was.)
-    var outK = 0.0; let tIn = t0; var Pm = P; var B: BulRay; var front = 0.0;
+    var outK = 0.0; var inW = 0.0; let tIn = t0; var Pm = P; var B: BulRay; var front = 0.0;
     if (P.fb < 0.999) {
       let zs = max(max(select(P.hz * 7.0, P.hz * 3.2, P.irr > 0.5), P.hzt * 2.8), P.rb * 2.2 * P.qz * step(0.01, P.fb) + 0.02);
+      // inW: how far the camera is at home in this disc: 1 inside the slab, easing to 0 at its faces and past the rim
+      inW = (1.0 - smoothstep(0.5 * zs, zs, abs(ro.z))) * (1.0 - smoothstep(1.3, 1.7, length(ro)));
       if (OUTSIDE) { outK = 1.0 - (1.0 - smoothstep(0.5 * zs, zs, abs(ro.z))) * (1.0 - smoothstep(1.3, 1.7, length(ro))); Pm.rag = outK; }
       var hit = true;
       if (abs(rd.z) > 1e-5) {
@@ -894,8 +896,8 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     // path through the slab would put them on planes parallel to the disc, which seen edge-on are ruled streaks.)
     let within = t0 <= 0.0;
     let N = V.steps;
-    let kap = V.kappa * select(1.0, KIN, within);
-    let tint = select(vec3f(1.0), HOMEGAIN, within);
+    let kap = V.kappa * mix(1.0, KIN, inW);
+    let tint = mix(vec3f(1.0), HOMEGAIN, vec3f(inW));
     var acc = vec3f(0.0); var tr = 1.0; var prev = t0; var tau = 0.0; var te = 0.0;
     let sd = f32(v.id.y & 1023u);
     for (var s = 0.0; s < N; s += 1.0) {
