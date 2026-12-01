@@ -1,17 +1,21 @@
 // The Solar System up close: the Sun and planets as lit spheres at their positions for the date, and the Earth with
-// its Blue Marble face and a thin rim of atmosphere. Far away each body is a point of reflected sunlight with the
+// its Blue Marble face, a thin rim of atmosphere and, on its night side, the lights of its cities. Far away each body is a point of reflected sunlight with the
 // right brightness; as it grows past a pixel it becomes a ray-traced sphere.
 // Positions are float64 parsecs; each frame they are made camera-relative and scaled to the body's own radius on
 // the CPU, so the shader's arithmetic stays exact from low orbit out to the edge of the system.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam, PC_AU } from './camera.js';
-import { GLOW_CAP, SIGMA_MIN, SLOPE, REACH, FADE0, FADE1, END0, END1, NEAR0, NEAR1 } from './planet-lod.js';
+import { GLOW_CAP, SIGMA_MIN, SLOPE, REACH, FADE0, FADE1, END0, END1, NEAR0, NEAR1, sunShows } from './planet-lod.js';
 import { SUN, PLANETS, MOON, planetPos, moonPos, bodyFrame } from './solar.js';
 import { ringWgsl, R_KM, SHADOW_FLOOR, FLIGHT_FLOOR_M, ringDistance, ringContext, initRingParticles } from './rings.js';
 
 const KM_PC = 1 / 3.0856775814913673e13;
 // geometric albedos (visual): how much sunlight each planet sends back at full phase
 const ALBEDO = [0.142, 0.689, 0.434, 0.170, 0.538, 0.499, 0.488, 0.442, 0.12];   // the planets, then the Moon
+// The Earth's night side, in the picture's own units (1 is paper white before the tone curve). Real city lights are
+// about a millionth of the sunlit ground and the cloud deck by starlight far less; both are drawn as a camera exposed
+// for the night would show them, since the day side is not in the same view to compare.
+const CITY = '2.6', NIGHT_CLOUD = '0.009', AIRGLOW = 0.03;
 const L_SUN = Math.pow(10, -0.4 * 4.83) * 100;     // the Sun in the star shader's units (absolute magnitude 4.83)
 
 const shader = (q) => /*wgsl*/`
@@ -20,6 +24,7 @@ ${GLOBALS}
 @group(0) @binding(2) var earthSmp: sampler;
 @group(0) @binding(3) var noiseTex: texture_3d<f32>;
 @group(0) @binding(4) var noiseSmp: sampler;
+@group(0) @binding(5) var nightTex: texture_2d<f32>;   // the Earth's city lights (one channel); black for every other body
 fn vnoise(p: vec3f) -> f32 {
   let i = floor(p); var f = p - i; f = f * f * (3.0 - 2.0 * f);
   return textureSampleLevel(noiseTex, noiseSmp, (i + f + 0.5) / 64.0, 0.0).r;
@@ -181,12 +186,27 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
         let glint = (pow(max(dot(n, hv), 0.0), 220.0) * 2.2 + pow(max(dot(n, hv), 0.0), 24.0) * 0.22) * water;
         // air: bluish scattering over everything, thickening toward the limb and warming at the terminator
         let air = pow(1.0 - mu, 4.0);
-        let sky = mix(vec3f(0.25, 0.48, 1.0), vec3f(1.0, 0.45, 0.2), smoothstep(0.25, -0.05, lit) * smoothstep(-0.2, 0.0, lit));
+        // (the warm band is a few degrees wide, as the real terminator's is: the Sun is within about 6 degrees of the horizon)
+        let sky = mix(vec3f(0.25, 0.48, 1.0), vec3f(1.0, 0.52, 0.26), smoothstep(0.11, -0.03, lit) * smoothstep(-0.2, 0.0, lit));
+        // seen against the light (the Sun beyond the limb) the air scatters far more of it forward; never on the day side
+        let fwd = 1.0 + 3.0 * pow(max(dot(d, l), 0.0), 12.0) * smoothstep(0.35, 0.1, lit);
         // the map runs out of detail up close: a little grain in the land keeps it from looking smeared
         let eg = 1.0 + (vnoise(e * 310.0) - 0.5) * 0.22 * near * (1.0 - water);
         let ground = mix(t * 1.12 * eg * (1.0 - 0.45 * shade), vec3f(0.93, 0.95, 1.0) * (0.86 + 0.28 * vnoise(cp * 14.0 + 3.0)), cover);
         body = (ground * max(lit, 0.0) + vec3f(1.0, 0.95, 0.85) * glint) * day;
-        body = mix(body, sky * max(lit, 0.0) * 0.9, 0.09) + sky * air * 0.55 * smoothstep(-0.12, 0.15, lit);
+        body = mix(body, sky * max(lit, 0.0) * 0.9, 0.09) + sky * air * 0.55 * smoothstep(-0.12, 0.15, lit) * fwd;
+        if (lit < 0.1) {
+          // The night side. City lights from NASA's Black Marble, coming on through dusk (the Sun about 6 degrees down)
+          // and hidden under cloud; up close a little grain, as on the day side, since a texel is 11 km of ground.
+          // The cloud deck by starlight and airglow, very faint, so the globe is not a hole in the sky. The airglow layer
+          // itself, seen from above: thin, and brighter toward the limb where the line of sight runs along it.
+          let dusk = smoothstep(0.06, -0.1, lit);
+          let city = textureSampleGrad(nightTex, earthSmp, uv, vec2f(px * 0.5, 0.0), vec2f(0.0, px)).r;
+          let lamp = vec3f(1.0, 0.76, 0.44) * city * ${CITY} * (1.0 - 0.85 * cover) * (1.0 + (vnoise(e * 2300.0) - 0.4) * 1.2 * near);
+          let deck = vec3f(0.6, 0.72, 1.0) * ${NIGHT_CLOUD} * cover * (0.75 + 0.5 * vnoise(cp * 14.0 + 3.0));
+          let glow = vec3f(0.4, 0.8, 0.35) * ${AIRGLOW * 0.02} / (mu + 0.15);
+          body += (lamp + deck + glow) * dusk;
+        }
       } else if (i.mp.x > 0.5) {
         // a mapped body. The maps are pictures exposed for the page, so each is scaled to its body's brightness.
         let grain = 1.0 + ((vnoise(e * 310.0) - 0.5) * 0.2 + (vnoise(e * 1270.0) - 0.5) * 0.12) * near;
@@ -225,8 +245,23 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
     } else if (kind == 1.0 && b > 0.0) {
       // glow of the atmosphere just outside the limb (scale height stretched so it is a visible thread)
       let hgt = sqrt(p2) - 1.0;
-      let nl = dot(normalize(-p), l);
-      body = (vec3f(0.35, 0.6, 1.0) * exp(-hgt / 0.0045) * 0.9 + vec3f(0.2, 0.4, 1.0) * exp(-hgt / 0.016) * 0.3) * smoothstep(-0.25, 0.25, nl);
+      if (hgt < 0.16) {
+        let nl = dot(normalize(-p), l);
+        // What sunlight reaches the air on this line of sight. Past the terminator it has first grazed the Earth, at a
+        // height g above the ground: below zero the air is in the Earth's shadow, just above it the light has come
+        // through the thick low air and is red, higher it is white. So the lit rim thins, lifts off the limb and
+        // reddens toward the night, and is gone about 18 degrees past the terminator, as twilight is.
+        let sn = min(nl, 0.0);
+        let g = (1.0 + hgt) * sqrt(1.0 - sn * sn) - 1.0;
+        let tau = exp(-max(g, 0.0) / 0.012) * smoothstep(0.12, -0.02, nl);
+        let sunT = exp(-vec3f(0.7, 1.8, 4.4) * tau) * smoothstep(-0.004, 0.006, g + max(nl, 0.0));
+        // looking toward the Sun the air (and the haze in it, which is white) scatters far more light forward
+        let fsc = 3.0 * pow(max(dot(d, l), 0.0), 12.0) * smoothstep(0.35, 0.1, nl);
+        body = (vec3f(0.35, 0.6, 1.0) * exp(-hgt / 0.0045) * 0.9 + vec3f(0.2, 0.4, 1.0) * exp(-hgt / 0.016) * 0.3) * (1.0 + fsc) * sunT + vec3f(0.5) * exp(-hgt / 0.007) * fsc * sunT;
+        // airglow: a thin shell about 95 km up, seen edge-on as a faint green line above the night limb
+        let ag = hgt - 0.015;
+        body += vec3f(0.4, 0.8, 0.35) * ${AIRGLOW} * exp(-abs(ag) / select(0.005, 0.0025, ag > 0.0)) * smoothstep(0.15, -0.1, nl);
+      }
     } else if (kind == 2.0 && b > 0.0) {
       let hgt = sqrt(p2) - 1.0;
       body = i.col.rgb * (0.9 * exp(-hgt / 0.06) + 0.12 / (1.0 + hgt * hgt * 6.0)) * 1.5;   // inner corona
@@ -274,12 +309,19 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
   }
   return vec4f(out, alpha);
 }`;
-const MIP = /*wgsl*/`
+const COPY = /*wgsl*/`
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
-@vertex fn vs(@builtin(vertex_index) i: u32) -> VO { var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o; }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO { var o: VO; let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o; }`;
+const MIP = COPY + /*wgsl*/`
 @fragment fn fs(i: VO) -> @location(0) vec4f { return textureSampleLevel(src, smp, i.uv, 0.0); }`;
+// The lights alone, from NASA's Black Marble picture: that is a colour composite, the lights laid over a dim blue
+// rendering of the land, sea and ice by moonlight. A lamp is at least as red as it is blue; the base is always bluer
+// than red and never brighter than 0.06 in blue. So red, less the blue up to that cap, leaves the lamps and nothing of
+// the base (measured on the 2016 map: zero over the ice caps, the Sahara and the open ocean).
+const LIGHTS = COPY + /*wgsl*/`
+@fragment fn fs(i: VO) -> @location(0) vec4f { let c = textureSampleLevel(src, smp, i.uv, 0.0).rgb; return vec4f(max(c.r - min(0.8 * c.b, 0.06), 0.0), 0.0, 0.0, 1.0); }`;
 
 export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level = 0) {
   const { device, queue } = gpu;
@@ -310,7 +352,8 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level
   const layout = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
     { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-    { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } }, { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} }] });
+    { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } }, { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+    { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: {} }] });
   const attrs = [0, 1, 2, 3, 4].map((k) => ({ shaderLocation: k, offset: k * 16, format: 'float32x4' }));
   // bodies are opaque where they are solid: they hide the stars behind them
   const pipeline = device.createRenderPipeline({
@@ -324,12 +367,22 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level
   // the Earth as a plain blue ball. The Earth's comes with the page; the others are fetched on the way to them.
   const blank = device.createTexture({ size: [1, 1], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   queue.writeTexture({ texture: blank }, new Uint8Array([28, 60, 120, 255]), {}, [1, 1]);
-  const mkBind = (tex) => device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: tex.createView() }, { binding: 2, resource: smp }, { binding: 3, resource: noise.view }, { binding: 4, resource: noise.sampler }] });
+  const dark = device.createTexture({ size: [1, 1], format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  queue.writeTexture({ texture: dark }, new Uint8Array([0]), {}, [1, 1]);
+  const mkBind = (tex, lights = dark) => device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: globalsBuf } }, { binding: 1, resource: tex.createView() }, { binding: 2, resource: smp }, { binding: 3, resource: noise.view }, { binding: 4, resource: noise.sampler }, { binding: 5, resource: lights.createView() }] });
   const blankBind = mkBind(blank);
   const binds = new Array(NB).fill(blankBind), mapped = new Uint8Array(NB), asked = new Uint8Array(NB);
-  const mm = device.createShaderModule({ code: MIP });
-  const mp = device.createRenderPipeline({ layout: 'auto', vertex: { module: mm, entryPoint: 'vs' }, fragment: { module: mm, entryPoint: 'fs', targets: [{ format: 'rgba8unorm-srgb' }] } });
+  const quad = (code, format) => { const m = device.createShaderModule({ code }); return device.createRenderPipeline({ layout: 'auto', vertex: { module: m, entryPoint: 'vs' }, fragment: { module: m, entryPoint: 'fs', targets: [{ format }] } }); };
+  const mp = quad(MIP, 'rgba8unorm-srgb');
   const ms = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  // one pass from a texture view into another: a mip level from the one above, or the lights out of their picture
+  const blit = (enc, pipe, from, to) => {
+    const p = enc.beginRenderPass({ colorAttachments: [{ view: to, loadOp: 'clear', storeOp: 'store' }] });
+    p.setPipeline(pipe); p.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: from }, { binding: 1, resource: ms }] }));
+    p.draw(3); p.end();
+  };
+  const mipView = (t, l) => t.createView({ baseMipLevel: l, mipLevelCount: 1 });
+  let earthMap = blank, earthLights = dark, lightsAsked = false;
   function loadMap(i) {
     asked[i] = 1;
     const url = base + (i === EARTH ? 'earth.jpg' : 'maps/' + BODY[i].name.toLowerCase() + '.jpg');
@@ -340,28 +393,55 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level
       queue.copyExternalImageToTexture({ source: img }, { texture: t }, [w, h]);
       // mip chain, so the body does not shimmer when it is small
       const enc = device.createCommandEncoder();
-      for (let l = 1; l < levels; l++) {
-        const p = enc.beginRenderPass({ colorAttachments: [{ view: t.createView({ baseMipLevel: l, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }] });
-        p.setPipeline(mp); p.setBindGroup(0, device.createBindGroup({ layout: mp.getBindGroupLayout(0), entries: [{ binding: 0, resource: t.createView({ baseMipLevel: l - 1, mipLevelCount: 1 }) }, { binding: 1, resource: ms }] }));
-        p.draw(3); p.end();
-      }
+      for (let l = 1; l < levels; l++) blit(enc, mp, mipView(t, l - 1), mipView(t, l));
       queue.submit([enc.finish()]);
-      binds[i] = mkBind(t); mapped[i] = 1; img.close();
+      if (i === EARTH) earthMap = t;
+      binds[i] = i === EARTH ? mkBind(t, earthLights) : mkBind(t); mapped[i] = 1; img.close();
     }).catch(() => {});
   }
   loadMap(EARTH);
+  // The Earth's city lights: NASA's Black Marble, fetched once the day map is in and the Earth is near. The picture is
+  // decoded (and, as the day map is, brought down to the tier's width), the lights are taken out of it into a
+  // one-channel texture with its mip chain, and the picture is let go. Without it the night side simply has no lamps.
+  function loadLights() {
+    lightsAsked = true;
+    const fit = texWidth && texWidth < 3600 ? { resizeWidth: texWidth, resizeHeight: texWidth / 2, resizeQuality: 'high' } : {};
+    fetch(base + 'earth-night.jpg').then((r) => (r.ok ? r.blob() : Promise.reject())).then((b) => createImageBitmap(b, { colorSpaceConversion: 'none', ...fit })).then((img) => {
+      const w = img.width, h = img.height, levels = Math.floor(Math.log2(Math.max(w, h))) + 1;
+      const pic = device.createTexture({ size: [w, h], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+      queue.copyExternalImageToTexture({ source: img }, { texture: pic }, [w, h]);
+      const t = device.createTexture({ size: [w, h], mipLevelCount: levels, format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+      const enc = device.createCommandEncoder();
+      blit(enc, quad(LIGHTS, 'r8unorm'), pic.createView(), mipView(t, 0));
+      const np = quad(MIP, 'r8unorm');
+      for (let l = 1; l < levels; l++) blit(enc, np, mipView(t, l - 1), mipView(t, l));
+      queue.submit([enc.finish()]);
+      pic.destroy(); img.close();
+      earthLights = t; binds[EARTH] = mkBind(earthMap, t);
+    }).catch(() => {});
+  }
 
   const out = new Float32Array(NB * F), buf = device.createBuffer({ size: out.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   const order = new Int32Array(NB), dist = new Float64Array(NB), slot = new Int32Array(NB);
   // nearest body: altitude above its surface (pc), for the flight model and the HUD
   // ring: what the flight eases in to near a ring (pc): the distance to the ring material when that is close, never
   // below a floor, and Infinity away from the rings; ringAlt: the plain distance to the ring material, for the HUD
-  const near = { id: -1, alt: Infinity, dist: Infinity, ring: Infinity, ringAlt: Infinity };
+  // sun: how much of the Sun's disc the camera can see past the planets and the Moon (1: all of it, 0: none), for the exposure
+  const near = { id: -1, alt: Infinity, dist: Infinity, ring: Infinity, ringAlt: Infinity, sun: 1 };
   let live = 0;
   // the rings seen from close by: chunks of ice (rings.js)
   const chunks = initRingParticles(gpu, globalsBuf, level), relKm = new Float64Array(3), poleV = new Float64Array(3), sunV = new Float64Array(3);
   let chunky = false;
 
+  function sunSeen() {
+    let seen = 1; const sd = dist[0];
+    for (let i = 1; i < NB && sd > 0; i++) {
+      const d = dist[i]; if (d >= sd || d > 0.02) continue;
+      const c = ((pos[i * 3] - cam.p[0]) * (pos[0] - cam.p[0]) + (pos[i * 3 + 1] - cam.p[1]) * (pos[1] - cam.p[1]) + (pos[i * 3 + 2] - cam.p[2]) * (pos[2] - cam.p[2])) / (d * sd);
+      seen = Math.min(seen, sunShows(Math.acos(Math.max(-1, Math.min(1, c))), Math.asin(Math.min(1, radius[i] / d)), Math.asin(Math.min(1, radius[0] / sd))));
+    }
+    return seen;
+  }
   function update() {
     near.alt = Infinity; near.id = -1; near.ring = near.ringAlt = Infinity; chunky = false;
     for (let i = 0; i < NB; i++) {
@@ -375,6 +455,7 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level
       for (let a = 0; a < 3; a++) cam.p[a] = pos[i * 3 + a] + (cam.p[a] - pos[i * 3 + a]) * k;
       dist[i] = radius[i] * 1.004; near.alt = radius[i] * 0.004;
     }
+    near.sun = sunSeen();
     // far to near, so a nearer body covers a farther one (insertion sort: nine items, already nearly ordered)
     for (let a = 1; a < NB; a++) { const v = order[a]; let b = a - 1; while (b >= 0 && dist[order[b]] < dist[v]) { order[b + 1] = order[b]; b--; } order[b + 1] = v; }
     live = 0;
@@ -382,6 +463,7 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level
       const i = order[k], R = radius[i], o = live * F, d = dist[i];
       if (d > 0.02) continue;                                            // beyond a few thousand AU the catalogue Sun is all there is
       if (i > 0 && !asked[i] && d < R * 1500) loadMap(i);                // about a pixel across: time to fetch its face
+      if (i === EARTH && !lightsAsked && mapped[i] && d < R * 300) loadLights();
       out[o] = (pos[i * 3] - cam.p[0]) / R; out[o + 1] = (pos[i * 3 + 1] - cam.p[1]) / R; out[o + 2] = (pos[i * 3 + 2] - cam.p[2]) / R;
       const P = BODY[i];
       out[o + 3] = i === 0 ? 2 : i === EARTH ? 1 : i >= 5 && i <= 8 ? 3 : i === LUNA ? 4 : 0;
