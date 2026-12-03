@@ -502,7 +502,8 @@ fn bvColour(bv: f32) -> vec3f {
   else { c.r = clamp(1.292936 * pow(x - 60.0, -0.1332047), 0.0, 1.0); c.g = clamp(1.129891 * pow(x - 60.0, -0.0755148), 0.0, 1.0); }
   if (x >= 66.0) { c.b = 1.0; } else if (x <= 19.0) { c.b = 0.0; } else { c.b = clamp(0.543207 * log(x - 10.0) - 1.196254, 0.0, 1.0); }
   c = pow(c, vec3f(2.2));
-  return mix(vec3f(1.0), c / dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1.25);
+  // pushed past the true colour for richer stars; never below zero, or a red star's glow takes blue out of the sky
+  return max(mix(vec3f(1.0), c / dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1.25), vec3f(0.0));
 }
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   var o: VO; o.pos = vec4f(0.0, 0.0, 2.0, 1.0);
@@ -645,17 +646,22 @@ fn dustCol(ro: vec3f, rd: vec3f, a: f32, b: f32, hd: f32, hr: f32) -> f32 {
     if (abs(rd.z) > 1e-5) { tE = min(tE, max((-zs - ro.z) / rd.z, (zs - ro.z) / rd.z)); }
     let hd = P.hz * 0.32; let hr = P.h * 1.5;
     let tau = min(1.0, tE * wall) * dustCol(ro, rd, 0.0, min(t, tE), hd, hr) / max(dustCol(ro, rd, 0.0, min(1.0 / wall, tE), hd, hr), 1e-12);
-    pk *= exp(-tau);
+    // (dust only ever dims: a column that comes out negative or not a number would otherwise brighten the star
+    // without limit, and one such star floods the bloom across a block of the screen)
+    pk *= exp(-clamp(tau, 0.0, 30.0));
   }
-  if (pk < 0.0012) { return; }
+  if (!(pk >= 0.0012 && pk < 1.0)) { return; }
   // the galaxy's light where the star is (a property of the place, the same from wherever it is seen)
   let sd = f32(v.id.y & 1023u); let q = ro + relq;
   let e = galEmit(q, q, P, sd, 1.0, 10.0, 0.0, 0.0);
-  let l = dot(e.rgb, vec3f(0.3333));
+  // (kept from going below zero or dividing by next to nothing: one star with an enormous or negative colour
+  // floods the bloom across a block of the screen)
+  let er = max(e.rgb, vec3f(0.0));
+  let l = dot(er, vec3f(0.3333));
   if (u2.x >= S.keep * (S.geo.z + 5.0 * (1.0 - S.geo.z) * wz4) * l * v.lum / v.R / 0.02296) { return; }
   // colour: the light it stands for (old and warm, young and blue in the arms), each star a little its own
-  var col = mix(e.rgb / max(l, 1e-9), mix(vec3f(1.0, 0.76, 0.5), vec3f(0.7, 0.83, 1.0), u2.z * u2.z), 0.4);
-  col = mix(vec3f(1.0), col / dot(col, vec3f(0.2126, 0.7152, 0.0722)), 0.85);
+  var col = mix(er / max(l, 1e-9), mix(vec3f(1.0, 0.76, 0.5), vec3f(0.7, 0.83, 1.0), u2.z * u2.z), 0.4);
+  col = clamp(mix(vec3f(1.0), col / max(dot(col, vec3f(0.2126, 0.7152, 0.0722)), 1e-3), 0.85), vec3f(0.0), vec3f(4.0));
   let k = atomicAdd(&count.n, 1u);
   if (k < ${FAR_MAX}u) { stars[k] = Star(vec4f(p.xy, pk, 0.0), vec4f(col, 0.0)); }
 }
