@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#000">
+<meta property="og:title" content="Starhopper: fly through the real universe">
+<meta property="og:description" content="A WebGPU fly-through of real star, galaxy and quasar catalogues, from Earth's night sky out to the cosmic web. Free, in your browser.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://starhopper.julienb.au/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Starhopper: fly through the real universe">
+<meta name="twitter:description" content="A WebGPU fly-through of real star, galaxy and quasar catalogues, from Earth's night sky out to the cosmic web.">
 <title>Starhopper</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23000'/%3E%3Ccircle cx='8' cy='8' r='2.4' fill='%23fff'/%3E%3C/svg%3E">
 <style>
@@ -50,6 +57,10 @@ body.e #s { color: #ffb4a8; } body.e #bar, body.e #go { display: none; }
 #cr { margin-top: 14px; font-size: 11px; color: var(--dim); text-align: left; } #cr summary { cursor: pointer; text-align: center; } #crb p { margin: 8px 0 0; } #crb a { color: inherit; }
 #lv, #vp, #sv { margin-top: 12px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 #svn { flex: 1; min-width: 0; font: inherit; font-size: 12px; color: var(--fg); background: #ffffff10; border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; outline: none; -webkit-user-select: text; user-select: text; }
+#sh { margin-top: 8px; } #sh a { font-size: 11px; color: var(--dim); }
+/* the share button mirrors the close button: a round button in the top right corner of the menu */
+#shb { position: fixed; z-index: 6; right: max(14px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); width: 40px; height: 40px; padding: 0; display: grid; place-items: center; appearance: none; color: var(--fg); background: #ffffff14; border: 1px solid #ffffff33; border-radius: 50%; cursor: pointer; }
+body.srch #shb, body.l #shb { display: none; }
 #svl { margin-top: 6px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 #svl span { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 #svl button { appearance: none; font: inherit; font-size: 11px; color: var(--fg); background: none; border: 0; padding: 5px 10px; cursor: pointer; }
@@ -59,6 +70,7 @@ body.e #s { color: #ffb4a8; } body.e #bar, body.e #go { display: none; }
 #foot { margin-top: 16px; font-size: 11px; color: var(--dim); } #foot a { color: inherit; }
 #menu { position: fixed; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); padding: 8px 12px; display: none; z-index: 4; backdrop-filter: blur(4px); }
 @media (pointer: coarse) { body.fly #menu { display: block; } #kd { display: none; } }
+@media (pointer: fine) { body.fly:not(.cap) #menu { display: block; } }
 #ctx { position: fixed; z-index: 6; min-width: 170px; padding: 10px 12px; background: #06080ce0; border: 1px solid #ffffff22; border-radius: 12px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 #ctxn { margin-bottom: 8px; font-size: 13px; color: var(--acc); }
 #ctx button { appearance: none; font: inherit; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--fg); background: #ffffff14; border: 0; border-radius: 999px; padding: 9px 14px; margin-right: 6px; }
@@ -81,7 +93,8 @@ body.fly #thr { display: block; }
 @media (pointer: coarse) { body.fly #cz { display: block; } body.fly #joy { display: block; } }
 @media (pointer: fine) { #thr { width: 44px; } #thr b { width: 26px; height: 26px; margin: -13px 0 0 -13px; } }
 #xh { display: none; position: fixed; z-index: 3; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none; opacity: .55; background: linear-gradient(#fff, #fff) 50% 50% / 14px 1px no-repeat, linear-gradient(#fff, #fff) 50% 50% / 1px 14px no-repeat; mix-blend-mode: difference; }
-@media (pointer: fine) { body.fly.cap #xh { display: block; } body.fly:not(.cap) canvas { cursor: grab; } }
+@media (pointer: fine) { body.fly.cap #xh { display: block; } body.fly:not(.cap) canvas { cursor: grab; } body.fly.cap #tbk.on { display: inline; } }
+#tbk { display: none; font: inherit; font-size: 10px; letter-spacing: .08em; color: var(--dim); opacity: .7; white-space: nowrap; }
 @media (pointer: coarse) { #tg button[data-k="capture"] { display: none; } }
 #tc { display: none; position: fixed; z-index: 4; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); align-items: center; gap: 4px; padding: 4px 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dim); background: #06080cb0; border: 1px solid #ffffff1c; border-radius: 999px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); white-space: nowrap; }
 body.fly #tc { display: flex; }
@@ -171,18 +184,19 @@ body.fly #tb.on { display: flex; }
 <div id="info"><button id="infx" aria-label="Close">&times;</button><h2 id="infn"></h2><dl id="inff"></dl><p id="infl"></p><div id="infw"></div></div>
 <div id="arr"><i></i></div>
 <div id="xh"></div>
-<div id="tb"><span id="tbn"></span><button id="tbi" aria-label="About this object">i</button><button id="tbgo">Fly there</button><button id="tblk" aria-label="Keep facing the target and circle it">Lock</button><button id="tbx" aria-label="Clear the target">&times;</button></div>
+<div id="tb"><span id="tbn"></span><button id="tbi" aria-label="About this object">i</button><button id="tbgo">Fly there</button><kbd id="tbk">Enter</kbd><button id="tblk" aria-label="Keep facing the target and circle it">Lock</button><button id="tbx" aria-label="Clear the target">&times;</button></div>
 <div id="ctx" hidden><div id="ctxn"></div><button id="ctxgo">Fly here</button><button id="ctxno">Just target</button></div>
 <button id="x" hidden aria-label="Back to the flight">&times;</button>
-<div id="veil"><div id="card">
+<div id="veil"><button id="shb" type="button" aria-label="Share this view" title="Share this view"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.7l7.4-4.4M8.3 13.3l7.4 4.4"/></svg></button><div id="card">
 <h1>Starhopper</h1>
 <div id="tag">The universe, as code</div>
 <button id="go" disabled>Launch</button><button id="home" hidden>Return to Earth</button>
+<div id="sh"><a id="shd" hidden download="starhopper.png">Download the image</a></div>
 <div id="bar"><div id="b"></div></div>
 <div id="s">Starting up</div>
 <details id="kd"><summary>Controls</summary><div id="keys">
-<kbd>W A S D</kbd><span>fly</span><kbd>Mouse</kbd><span>look</span><kbd>R / F</kbd><span>up / down</span><kbd>Q / E</kbd><span>roll</span>
-<kbd>Scroll</kbd><span>throttle: it stays where you leave it, shown on the right edge (two fingers on a trackpad)</span><kbd>Space</kbd><span>stop</span><kbd>+ &minus;</kbd><span>how fast W and S go</span><kbd>Shift / Ctrl</kbd><span>&times;10 / &divide;10</span><kbd>Drag</kbd><span>look around</span><kbd>Click</kbd><span>target what you click (double click: fly there)</span><kbd>, . T /</kbd><span>the clock: slower, faster (with Shift, by a whole unit), pause, back to now</span><kbd>V</kbd><span>speed streaks on or off</span><kbd>I</kbd><span>about the target</span><kbd>G</kbd><span>fly to the target</span><kbd>O</kbd><span>lock on to it: sideways keys circle it</span><kbd>1 &ndash; 8</kbd><span>viewpoints</span><kbd>0</kbd><span>back to Earth (or Home)</span><kbd>L N X P</kbd><span>lines, names, exoplanet hosts, fill</span><kbd>M</kbd><span>sound</span><kbd>[ ]</kbd><span>exposure</span><kbd>Tab / H</kbd><span>hide panel / frame stats</span><kbd>Esc</kbd><span>this menu, and back to the flight</span>
+<kbd>W A S D</kbd><span>fly</span><kbd>Mouse / Arrows</kbd><span>look</span><kbd>R / F</kbd><span>up / down</span><kbd>Q / E</kbd><span>roll</span>
+<kbd>Scroll</kbd><span>throttle: it stays where you leave it, shown on the right edge (two fingers on a trackpad)</span><kbd>Space</kbd><span>stop</span><kbd>+ &minus;</kbd><span>how fast W and S go</span><kbd>Shift / Ctrl</kbd><span>&times;10 / &divide;10</span><kbd>Drag</kbd><span>look around</span><kbd>Click</kbd><span>target what you click (double click, or Enter: fly there)</span><kbd>, . T /</kbd><span>the clock: slower, faster (with Shift, by a whole unit), pause, back to now</span><kbd>V</kbd><span>speed streaks on or off</span><kbd>I</kbd><span>about the target</span><kbd>G / Enter</kbd><span>fly to the target</span><kbd>O</kbd><span>lock on to it: sideways keys circle it</span><kbd>1 &ndash; 8</kbd><span>viewpoints</span><kbd>0</kbd><span>back to Earth (or Home)</span><kbd>L N X P</kbd><span>lines, names, exoplanet hosts, fill</span><kbd>M</kbd><span>sound</span><kbd>[ ]</kbd><span>exposure</span><kbd>Tab / H</kbd><span>hide panel / frame stats</span><kbd>Esc</kbd><span>this menu, and back to the flight</span>
 </div></details>
 <div id="tk">Drag the sky to look around &middot; Right edge: push up to fly forward, pull down to back away &middot; Hold button: keep that speed<br>Bottom-left ring: slide sideways, up or down &middot; Two fingers: spread or pinch to fly, twist to roll<br>Tap: target, then Fly there &middot; Double tap: fly there at once &middot; Long press: go-to menu</div>
 <div id="fw"><input id="find" type="search" enterkeyhint="search" placeholder="Find a star, planet, nebula or galaxy: Vega, Saturn, M 42, Andromeda ..." autocomplete="off" autocapitalize="off" spellcheck="false"><button id="fx" type="button" aria-label="Clear search" hidden>&times;</button></div>
