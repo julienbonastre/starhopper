@@ -57,12 +57,15 @@ body.e #s { color: #ffb4a8; } body.e #bar, body.e #go { display: none; }
 #cr { margin-top: 14px; font-size: 11px; color: var(--dim); text-align: left; } #cr summary { cursor: pointer; text-align: center; } #crb p { margin: 8px 0 0; } #crb a { color: inherit; }
 #lv, #vp, #sv { margin-top: 12px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 #svn { flex: 1; min-width: 0; font: inherit; font-size: 12px; color: var(--fg); background: #ffffff10; border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; outline: none; -webkit-user-select: text; user-select: text; }
-#sh { margin-top: 12px; display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; } #sh a { font-size: 11px; color: var(--dim); }
+#sh { margin-top: 8px; } #sh a { font-size: 11px; color: var(--dim); }
+/* the share button mirrors the close button: a round button in the top right corner of the menu */
+#shb { position: fixed; z-index: 6; right: max(14px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); width: 40px; height: 40px; padding: 0; display: grid; place-items: center; appearance: none; color: var(--fg); background: #ffffff14; border: 1px solid #ffffff33; border-radius: 50%; cursor: pointer; }
+body.srch #shb, body.l #shb { display: none; }
 #svl { margin-top: 6px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 #svl span { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 #svl button { appearance: none; font: inherit; font-size: 11px; color: var(--fg); background: none; border: 0; padding: 5px 10px; cursor: pointer; }
 #svl button + button { color: var(--dim); border-left: 1px solid var(--line); padding: 5px 9px; }
-#lv button, #tg button, #vp button, #sv button, #sh button, #menu { appearance: none; font: inherit; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
+#lv button, #tg button, #vp button, #sv button, #menu { appearance: none; font: inherit; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
 #lv button.on, #tg button.on { color: #000; background: var(--fg); border-color: var(--fg); }
 #foot { margin-top: 16px; font-size: 11px; color: var(--dim); } #foot a { color: inherit; }
 #menu { position: fixed; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); padding: 8px 12px; display: none; z-index: 4; backdrop-filter: blur(4px); }
@@ -184,10 +187,11 @@ body.fly #tb.on { display: flex; }
 <div id="tb"><span id="tbn"></span><button id="tbi" aria-label="About this object">i</button><button id="tbgo">Fly there</button><kbd id="tbk">Enter</kbd><button id="tblk" aria-label="Keep facing the target and circle it">Lock</button><button id="tbx" aria-label="Clear the target">&times;</button></div>
 <div id="ctx" hidden><div id="ctxn"></div><button id="ctxgo">Fly here</button><button id="ctxno">Just target</button></div>
 <button id="x" hidden aria-label="Back to the flight">&times;</button>
-<div id="veil"><div id="card">
+<div id="veil"><button id="shb" type="button" aria-label="Share this view" title="Share this view"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.7l7.4-4.4M8.3 13.3l7.4 4.4"/></svg></button><div id="card">
 <h1>Starhopper</h1>
 <div id="tag">The universe, as code</div>
 <button id="go" disabled>Launch</button><button id="home" hidden>Return to Earth</button>
+<div id="sh"><a id="shd" hidden download="starhopper.png">Download the image</a></div>
 <div id="bar"><div id="b"></div></div>
 <div id="s">Starting up</div>
 <details id="kd"><summary>Controls</summary><div id="keys">
@@ -201,7 +205,6 @@ body.fly #tb.on { display: flex; }
 <div id="vp"></div>
 <div id="sv"><input id="svn" type="text" maxlength="40" placeholder="Name this place to save it" autocomplete="off" spellcheck="false"><button id="svb">Save</button></div>
 <div id="svl"></div>
-<div id="sh"><button id="shb" type="button">Share this view</button><a id="shd" hidden download="starhopper.png">Download image</a></div>
 <div id="lv"><button data-l="auto">Auto</button><button data-l="0">High</button><button data-l="1">Medium</button><button data-l="2">Low</button></div>
 <details id="cr"><summary>Data and credits</summary><div id="crb"></div></details>
 <div id="foot">Real catalogue data. <a href="https://github.com/julienbonastre/starhopper" target="_blank" rel="noopener">Source and credits</a><br><span id="ver"></span></div>
