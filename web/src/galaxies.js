@@ -881,8 +881,9 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     var outK = 0.0; var inW = 0.0; let tIn = t0; var Pm = P; var B: BulRay; var front = 0.0;
     if (P.fb < 0.999) {
       let zs = max(max(select(P.hz * 7.0, P.hz * 3.2, P.irr > 0.5), P.hzt * 2.8), P.rb * 2.2 * P.qz * step(0.01, P.fb) + 0.02);
-      // inW: how far the camera is at home in this disc: 1 inside the slab, easing to 0 at its faces and past the rim
-      inW = (1.0 - smoothstep(0.5 * zs, zs, abs(ro.z))) * (1.0 - smoothstep(1.3, 1.7, length(ro)));
+      // inW: how far the camera is at home in this disc: 1 within the thin layer of stars and dust, easing to 0 a few
+      // scale heights above it (well short of the slab's faces, which the bulge pushes far out) and past the rim
+      inW = (1.0 - smoothstep(1.5 * P.hz, 4.0 * P.hz, abs(ro.z))) * (1.0 - smoothstep(1.3, 1.7, length(ro)));
       if (OUTSIDE) { outK = 1.0 - (1.0 - smoothstep(0.5 * zs, zs, abs(ro.z))) * (1.0 - smoothstep(1.3, 1.7, length(ro))); Pm.rag = outK; }
       var hit = true;
       if (abs(rd.z) > 1e-5) {
