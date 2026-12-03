@@ -96,7 +96,10 @@ fn rnd(i: u32) -> f32 {
 }
 fn gs2(d: vec2f, s: vec2f) -> f32 { let u = d / s; return exp(-0.5 * dot(u, u)) / (6.2831853 * s.x * s.y); }
 fn rot2(p: vec2f, a: f32) -> vec2f { let c = cos(a); let s = sin(a); return vec2f(p.x * c + p.y * s, -p.x * s + p.y * c); }
-fn irrLight(q: vec2f, p: GalP, nf: f32, detail: f32) -> vec3f {
+fn irrLight(q0: vec2f, p: GalP, nf: f32, detail: f32) -> vec3f {
+  // the Large Cloud's shapes below were written for a smaller galaxy than its catalogued 10 degrees: draw them at 0.7 of
+  // the scale (and scale the light by the square of it at the end, so the total stays near the catalogued one)
+  var q = q0; if (p.irr > 1.5 && p.irr < 2.5) { q = q0 * 0.7; }
   let sd = u32(p.seed);
   let mot = mix(1.0, clamp(0.2 + 1.6 * nf, 0.25, 2.0), detail);      // fine mottling, only where there is detail to show
   let mid = mix(OLD, YOUNG, 0.22);
@@ -125,7 +128,7 @@ fn irrLight(q: vec2f, p: GalP, nf: f32, detail: f32) -> vec3f {
     let ea0 = atan2(q.y + 0.04, q.x - 0.07);
     let lop0 = clamp(1.0 + 0.3 * cos(ea0 - 0.9) + 0.2 * cos(2.0 * ea0 + 2.1 + 0.002 * p.seed) + 0.12 * cos(3.0 * ea0 + 0.7), 0.4, 1.7);
     c += mid * 0.46 * gs2(rot2(q - vec2f(0.07, -0.04), 0.35), vec2f(0.37, 0.30)) * mot * mix(1.0, lop0, smoothstep(0.05, 0.4, length(q - vec2f(0.07, -0.04))));
-    c += OLD * 0.28 * gs2(rot2(q, 0.14), vec2f(0.15, 0.05)) * mix(1.0, mot, 0.7);
+    c += OLD * 0.22 * gs2(rot2(q, 0.14), vec2f(0.2, 0.08)) * mix(1.0, mot, 0.7);   // the bar: about 3 by 1 degrees, not a bright streak
     // 30 Doradus (the Tarantula): beyond the bar's eastern end and a little north of it, wrapped in glowing gas
     let dor = vec2f(0.32, 0.09);
     c += mix(YOUNG, HII * 1.4, 0.55) * 0.03 * gs2(q - dor, vec2f(0.036, 0.036));
@@ -151,11 +154,13 @@ fn irrLight(q: vec2f, p: GalP, nf: f32, detail: f32) -> vec3f {
     let ec = q - vec2f(0.05, 0.0); let ea = atan2(ec.y, ec.x);
     let lop = clamp(1.0 + 0.32 * cos(ea - 0.9) + 0.22 * cos(2.0 * ea + 2.1 + 0.002 * p.seed) + 0.14 * cos(3.0 * ea + 0.7), 0.35, 1.8);
     c += OLD * 0.08 * gs2(ec - vec2f(-0.04, 0.06), vec2f(0.55, 0.47)) * lop;
-    return c;
+    return c * 0.39;   // 0.49 for the scale, and a further 0.8: the Cloud is fainter than the band beside it
   }
   // Small Magellanic Cloud: a stubby wedge, about two to one, a little bent: broad and brighter at its south-western
   // end (x < 0), narrower toward the north-east, and clumpy along its whole length, with no peak at the middle
-  let r = rot2(q, 0.4);
+  // (drawn at 0.55 of the scale the shapes below are written in, so the wedge fills the SMC's 5 degrees: the catalogued
+  // radius is right, and the shapes were only filling half of it; the result is scaled by the square of that so the total light stays the catalogued one)
+  let r = rot2(q, 0.4) * 0.55;
   let x0 = -0.12; let yc = 0.16 * r.x * r.x;
   let w = mix(0.19, 0.11, smoothstep(-0.25, 0.4, r.x));
   let dx = r.x - x0;
@@ -173,7 +178,7 @@ fn irrLight(q: vec2f, p: GalP, nf: f32, detail: f32) -> vec3f {
     let wk = 0.040 * (0.4 + 1.2 * rnd(k + 2u)) * mix(1.3, 0.8, smoothstep(-0.25, 0.4, xk));
     c += mix(mix(OLD, YOUNG, 0.5), mix(YOUNG, HII, 0.6), smoothstep(0.65, 1.0, rnd(k + 3u))) * wk * gs2(r - pk, vec2f(1.0) * (0.04 + 0.035 * rnd(k + 4u))) * mix(1.0, mot, 0.5);
   }
-  return c;
+  return c * 0.3025;
 }
 // A galaxy's arm pattern at a point q of its plane (r: its distance from the centre), shared by everything that
 // follows the arms: the light and dust of galEmit, the fine structure of galDetail and the knots.
