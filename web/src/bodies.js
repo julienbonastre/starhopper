@@ -7,7 +7,7 @@ import { GLOBALS, HDR } from './gpu.js';
 import { cam, PC_AU } from './camera.js';
 import { GLOW_CAP, SIGMA_MIN, SLOPE, REACH, FADE0, FADE1, END0, END1, NEAR0, NEAR1, sunShows } from './planet-lod.js';
 import { SUN, PLANETS, MOON, planetPos, moonPos, bodyFrame } from './solar.js';
-import { ringWgsl, R_KM, SHADOW_FLOOR, FLIGHT_FLOOR_M, ringDistance, ringContext, initRingParticles } from './rings.js';
+import { ringWgsl, GRAIN_BASE, R_KM, SHADOW_FLOOR, FLIGHT_FLOOR_M, ringDistance, ringContext, initRingParticles } from './rings.js';
 
 const KM_PC = 1 / 3.0856775814913673e13;
 // geometric albedos (visual): how much sunlight each planet sends back at full phase
@@ -51,9 +51,11 @@ struct VO {
   @location(3) @interpolate(flat) sun: vec4f,      // unit vector to the Sun, prime meridian angle
   @location(4) @interpolate(flat) ring: vec4f,     // north pole, ring inner radius (body radii); outer in psf.z
   @location(5) @interpolate(flat) psf: vec4f,      // point tier: peak, sigma; ring outer radius; sphere weight
+  @location(7) @interpolate(flat) fa: vec4f,       // the camera's foot on the ring plane, for fine grain: whole bases and remainder of the first in-plane axis, then of the second
+  @location(8) @interpolate(flat) fb: vec4f,       // the same for the foot's distance from the axis
   @location(6) @interpolate(flat) mp: vec3f,       // 1 once the body's map has arrived; the ring plane's offset from the camera along the pole (body radii, exact); the window of ring chunks in cells, 0 when none are drawn
 }
-@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) c: vec4f, @location(1) col: vec4f, @location(2) sun: vec4f, @location(3) ring: vec4f, @location(4) ex: vec4f) -> VO {
+@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) c: vec4f, @location(1) col: vec4f, @location(2) sun: vec4f, @location(3) ring: vec4f, @location(4) ex: vec4f, @location(5) fa: vec4f, @location(6) fb: vec4f) -> VO {
   var o: VO;
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
   let d = length(c.xyz);                             // distance in body radii
@@ -74,7 +76,7 @@ struct VO {
   // the glow keeps the brightness it had far away, so that its visible edge does not retreat as its soft skirt narrows
   let peak = min(e / (6.2831853 * sg0 * sg0), 2.6);
   let p = project(c.xyz);
-  o.c = c; o.col = vec4f(col.rgb, rpx); o.sun = sun; o.ring = ring; o.psf = vec4f(peak, sigma, ex.y, w); o.mp = vec3f(ex.z, ex.w, col.a);
+  o.c = c; o.col = vec4f(col.rgb, rpx); o.sun = sun; o.ring = ring; o.psf = vec4f(peak, sigma, ex.y, w); o.mp = vec3f(ex.z, ex.w, col.a); o.fa = fa; o.fb = fb;
   if ((peak * (1.0 - smoothstep(${END0}, ${END1}, q)) < 0.0035 && w <= 0.0) || (p.z > 1.0 && sinA < 0.2)) { o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
   if (sinA > 0.2) { o.pos = vec4f(corner, 0.5, 1.0); o.uv = corner * G.viewport; return o; }   // looming: cover the view
   // room for the limb glow or rings, and for the stretch of a sphere's outline toward the edge of a wide view
@@ -307,7 +309,20 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
           // between the broad bands and the chunks: grain at kilometre to hundred-metre scale, handed over to the chunks as they come in
           var gw = 1.0;
           if (i.mp.z > 0.0) { gw = smoothstep(0.1, 0.8, t * ${R_KM * 1000}.0 / (11.9 * (i.mp.z - 2.0))); }
-          let grain = ringGrain(hit, pole, fw) * gw * smoothstep(0.08, 0.35, pr.a);
+          // under about fifty metres a pixel, hit in single precision is too coarse to place the finest grain: work from the camera's foot
+          var gr = 0.0;
+          if (fw * 58232.0 < 0.05 && i.fb.x != 0.0) {
+            let ax = normalize(cross(pole, select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(pole.z) > 0.9))); let ay = cross(pole, ax);
+            let dl = d * t * 58232.0;
+            let da = vec2f(dot(dl, ax), dot(dl, ay));
+            let fv = vec2f(i.fa.x * ${GRAIN_BASE}.0 + i.fa.y, i.fa.z * ${GRAIN_BASE}.0 + i.fa.w);
+            let rho = i.fb.x * ${GRAIN_BASE}.0 + i.fb.y;
+            let aa = dot(da, fv) / rho; let bb = da.x * fv.y / rho - da.y * fv.x / rho;
+            let rp = rho + aa;
+            let dr = aa + bb * bb / (rp + sqrt(rp * rp + bb * bb));
+            gr = ringGrainL(i.fb.x, i.fb.y + dr, vec2f(i.fa.x, i.fa.z), vec2f(i.fa.y + da.x, i.fa.w + da.y), fw * 58232.0 * 2.0);
+          } else { gr = ringGrain(hit, pole, fw); }
+          let grain = gr * gw * smoothstep(0.08, 0.35, pr.a);
           pr.a = clamp(pr.a * (1.0 + 0.4 * grain), 0.0, 1.0); pr.rgb *= 1.0 + 0.5 * grain;
           // close by, part of the ring is drawn as chunks of ice (rings.js): the sheet keeps the opacity they have not taken
           var al = pr.a; var deep = 1.0;
@@ -353,7 +368,7 @@ const LIGHTS = COPY + /*wgsl*/`
 
 export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level = 0) {
   const { device, queue } = gpu;
-  const BODY = [SUN, ...PLANETS, MOON], NB = BODY.length, F = 20, EARTH = 3, LUNA = NB - 1;
+  const BODY = [SUN, ...PLANETS, MOON], NB = BODY.length, F = 28, EARTH = 3, LUNA = NB - 1;
   // heliocentric positions, and which way each body faces (north pole and prime meridian angle), for a date
   const pos = new Float64Array(NB * 3), radius = new Float64Array(NB), tmp = new Float64Array(4);
   const frame = new Float64Array(NB * 4); frame[2] = 1;
@@ -382,7 +397,7 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level
     { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
     { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } }, { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
     { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: {} }] });
-  const attrs = [0, 1, 2, 3, 4].map((k) => ({ shaderLocation: k, offset: k * 16, format: 'float32x4' }));
+  const attrs = [0, 1, 2, 3, 4, 5, 6].map((k) => ({ shaderLocation: k, offset: k * 16, format: 'float32x4' }));
   // bodies are opaque where they are solid: they hide the stars behind them
   const pipeline = device.createRenderPipeline({
     layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
@@ -507,7 +522,7 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level
         const al = Math.acos(Math.max(-1, Math.min(1, cosA))), phase = (Math.sin(al) + (Math.PI - al) * Math.cos(al)) / Math.PI;
         lum = L_SUN * ALBEDO[i - 1] * (R / ds) * (R / ds) * phase / (d * d);
       }
-      out[o + 16] = lum; out[o + 17] = P.ring ? P.ring.outer / P.radius : 0; out[o + 18] = mapped[i]; out[o + 19] = 0;
+      out[o + 16] = lum; out[o + 17] = P.ring ? P.ring.outer / P.radius : 0; out[o + 18] = mapped[i]; out[o + 19] = 0; out[o + 24] = 0;
       if (P.ring) {
         // where the camera is against the ring plane, in double precision: height above it, distance from the axis
         let h = 0;
@@ -517,6 +532,14 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level
         const rd = ringDistance(rho, h, P.ring.inner, P.ring.outer);
         near.ringAlt = rd * KM_PC; near.ring = Math.max(ringContext(rd, P.ring.outer), FLIGHT_FLOOR_M * 1e-3) * KM_PC;
         out[o + 19] = -h / P.radius;
+        // the camera's foot on the ring plane in the shader's two axes, as whole grain bases and a remainder (ringGrainL)
+        const px = poleV[0], py = poleV[1], pz = poleV[2], sx = Math.abs(pz) > 0.9 ? 1 : 0, sz = sx ? 0 : 1;
+        let ax = py * sz - pz * 0, ay = pz * sx - px * sz, az = px * 0 - py * sx; const an = Math.hypot(ax, ay, az) || 1; ax /= an; ay /= an; az /= an;
+        const bx = py * az - pz * ay, by = pz * ax - px * az, bz = px * ay - py * ax;
+        const fx = relKm[0] * ax + relKm[1] * ay + relKm[2] * az, fy = relKm[0] * bx + relKm[1] * by + relKm[2] * bz;
+        const base = (v) => Math.round(v / GRAIN_BASE);
+        out[o + 20] = base(fx); out[o + 21] = fx - base(fx) * GRAIN_BASE; out[o + 22] = base(fy); out[o + 23] = fy - base(fy) * GRAIN_BASE;
+        const rh = Math.hypot(fx, fy); out[o + 24] = base(rh) || 1e-30; out[o + 25] = rh - base(rh) * GRAIN_BASE;
         out[o + 7] = chunks.update(relKm, poleV, sunV, P.ring.inner, P.ring.outer);
         chunky = out[o + 7] > 0;
       }
