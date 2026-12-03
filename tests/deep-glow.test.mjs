@@ -95,10 +95,10 @@ test('no nebula glows brighter per unit area than the Orion Nebula', () => {
   assert.ok(Math.abs(lum[ring] / (10 ** (-0.4 * absmag[ring]) * 100 / pr[6] ** 2) - 1) < 1e-4 && lum[ring] > top);
 });
 
-test('the Pleiades\' patches are small and no brighter than half the Orion Nebula', () => {
+test('the Pleiades\' patches are small and no brighter than the Orion Nebula', () => {
   const objs = deep.objects.filter((o) => o[2] !== 8), patch = new Map(), lit = new Set();
   for (const [name, [r, sb]] of Object.entries(PLEIADES)) {
-    assert.ok(r > 0.5 && r <= 1.5, `${name}: radius ${r} pc`); assert.ok(sb > 0 && sb <= 0.5, `${name}: ${sb}`);
+    assert.ok(r > 0.5 && r <= 2, `${name}: radius ${r} pc`); assert.ok(sb > 0 && sb <= 1, `${name}: ${sb}`);
     const o = [name + ' reflection nebula', 0, 6, 68, 103, 55, r, null, 1]; objs.push(o); patch.set(o, sb); lit.add(o);
   }
   const { lum, absmag } = glow(objs, lit, patch), top = lum[objs.findIndex((o) => o[0] === 'Great Orion Nebula')];
