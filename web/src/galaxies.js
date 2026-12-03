@@ -936,6 +936,9 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
       tau += dtau;
       if (tr < 0.01) { break; }
     }
+    // Away from the plane the diffuse light is the old population's, still warm after the white balance above, and over
+    // the whole sky it reads as a brown cast on black. Out of the band it is drained of colour; the band keeps its own.
+    acc = mix(acc, vec3f(dot(acc, vec3f(0.3, 0.6, 0.1))), inW * smoothstep(0.12, 0.45, abs(rd.z)));
     if (outK > 0.0 && P.fb > 0.01 && P.fb < 0.999) { acc += OLD * (B.c * (front + tr * (bulgeAt(B, tSph) - bulgeAt(B, t1)))); }
     sum += acc * v.lum * omega * v.weight;
     if (v.id.z == 1u) { wall = select(tau / max(t1, 1e-6), 1.0 / max(te, 1e-6), te > 0.0); }
