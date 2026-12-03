@@ -29,6 +29,10 @@ fn vnoise(p: vec3f) -> f32 {
   let i = floor(p); var f = p - i; f = f * f * (3.0 - 2.0 * f);
   return textureSampleLevel(noiseTex, noiseSmp, (i + f + 0.5) / 64.0, 0.0).r;
 }
+// the same noise on a turned lattice: the cell grid of plain value noise shows as stair-steps once a cell spans many pixels
+fn rnoise(p: vec3f) -> f32 {
+  return vnoise(vec3f(0.36 * p.x + 0.48 * p.y - 0.80 * p.z, -0.80 * p.x + 0.60 * p.y, 0.48 * p.x + 0.64 * p.y + 0.60 * p.z));
+}
 struct VO {
   @builtin(position) pos: vec4f, @location(0) uv: vec2f,
   @location(1) @interpolate(flat) c: vec4f,        // centre in body radii (camera at the origin), kind
@@ -174,9 +178,15 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
         var cp = e * 2.6; cp += (vec3f(vnoise(cp * 0.9 + 4.0), vnoise(cp.yzx * 0.9 + 9.0), vnoise(cp.zxy * 0.9)) - 0.5) * 1.6;
         let cf = vnoise(cp) * 0.36 + vnoise(cp * 2.3 + 7.1) * 0.28 + vnoise(cp * 5.3 + 2.9) * 0.21 + (vnoise(cp * 12.1 + 5.5) * 0.15 - 0.075) * smoothstep(8.0, 60.0, i.col.a) + 0.075;
         let belt = 0.05 * cos(e.z * 10.5) - 0.07 * smoothstep(0.1, 0.45, abs(abs(e.z) - 0.42)) + 0.05;
-        // fine structure once the clouds are close enough to show it
-        let fine = (vnoise(cp * 27.0 + 1.7) - 0.5) * 0.10 + (vnoise(cp * 61.0 + 8.3) - 0.5) * 0.07;
-        let cover = smoothstep(0.55, 0.66, cf + belt + fine * near) * 0.92;
+        // fine structure once the clouds are close enough. From low orbit (close) a cell of the plain fine octaves is tens
+        // of pixels wide and its square lattice shows as stair-steps: so there the fine octaves are turned off the grid,
+        // bent by a slow warp, carried finer, and the edge between cloud and clear is widened a little.
+        let close = smoothstep(600.0, 1400.0, i.col.a);
+        let wp = cp + (vec3f(vnoise(cp * 9.0 + 2.0), vnoise(cp.yzx * 9.0 + 6.0), vnoise(cp.zxy * 9.0 + 11.0)) - 0.5) * 0.22 * close;
+        let fine = mix((vnoise(cp * 27.0 + 1.7) - 0.5) * 0.10 + (vnoise(cp * 61.0 + 8.3) - 0.5) * 0.07,
+                       (rnoise(wp * 27.0 + 1.7) - 0.5) * 0.10 + (rnoise(wp * 61.0 + 8.3) - 0.5) * 0.07 + (rnoise(wp * 120.0 + 3.1) - 0.5) * 0.035, close);
+        let ew = mix(0.055, 0.1, close);
+        let cover = smoothstep(0.605 - ew, 0.605 + ew, cf + belt + fine * near) * 0.92;
         // the same field a little way toward the Sun: where it is cloudy there, this ground is in shadow
         let cps = cp + l * 0.035;
         let shade = smoothstep(0.55, 0.66, vnoise(cps) * 0.36 + vnoise(cps * 2.3 + 7.1) * 0.28 + vnoise(cps * 5.3 + 2.9) * 0.21 + 0.075 + belt) * near;
