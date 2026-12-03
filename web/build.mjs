@@ -4,7 +4,7 @@
 // For a pull request's preview (see .github/workflows/pages.yml): OUT=<dir> writes there instead of dist,
 // PREVIEW=<number> marks the page as a preview of that pull request, and DATA_BASE=<url> makes the page load its
 // data from there (the live site's copy) instead of carrying its own.
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,8 @@ if (!dev) html = html.replace(/<style>([^]*?)(?=<\/style>)/, '<style>' + (await 
 html = html.replace('/*SCRIPT*/', () => out.outputFiles[0].text.trim());
 mkdirSync(dist, { recursive: true });
 writeFileSync(path.join(dist, 'index.html'), html);
+// the link-preview picture named by og:image in the template (a render of the app: see web/og.jpg)
+copyFileSync(path.join(here, 'og.jpg'), path.join(dist, 'og.jpg'));
 writeFileSync(path.join(dist, 'version.json'), JSON.stringify({ version, release, url: versionUrl }));
 const data = path.join(root, 'data');
 if (dataBase !== 'data/') console.log(`data is loaded from ${dataBase}`);
