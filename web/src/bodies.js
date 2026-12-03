@@ -232,6 +232,13 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
         } else if (kind == 4.0) {
           // airless dust throws light back the way it came: lit almost flat to the limb, as the full Moon is
           body = t * grain * 0.95 * smoothstep(0.0, 0.07, lit) * (0.35 + 0.65 * max(lit, 0.0) / (max(lit, 0.0) + mu + 0.02) * 2.0) * (0.85 + 0.15 * mu);
+        } else if (kind == 5.0) {
+          // Venus in visible light: a nearly featureless pale cloud deck. The map's dark streaks are far stronger than the
+          // eye or a camera sees (the bold Y and C shapes are ultraviolet), so keep only a faint, broad tonal variation of
+          // it: its brightness pulled most of the way to the mean, its colour replaced by a flat pale yellow-white.
+          let vl = dot(t, vec3f(0.3, 0.59, 0.11)) / 0.6;
+          let pale = vec3f(0.84, 0.66, 0.31) * (1.0 + (vl - 1.0) * 0.6);
+          body = pale * max(lit, 0.0) * (0.45 + 0.55 * mu);
         } else {
           body = t * grain * 1.7 * max(lit, 0.0) * (0.45 + 0.55 * mu);
         }
@@ -487,7 +494,7 @@ export function initBodies(gpu, globalsBuf, base, jd, noise, texWidth = 0, level
       if (i === EARTH && !lightsAsked && mapped[i] && d < R * 300) loadLights();
       out[o] = (pos[i * 3] - cam.p[0]) / R; out[o + 1] = (pos[i * 3 + 1] - cam.p[1]) / R; out[o + 2] = (pos[i * 3 + 2] - cam.p[2]) / R;
       const P = BODY[i];
-      out[o + 3] = i === 0 ? 2 : i === EARTH ? 1 : i >= 5 && i <= 8 ? 3 : i === LUNA ? 4 : 0;
+      out[o + 3] = i === 0 ? 2 : i === EARTH ? 1 : i >= 5 && i <= 8 ? 3 : i === LUNA ? 4 : i === 2 ? 5 : 0;
       out[o + 4] = P.color[0]; out[o + 5] = P.color[1]; out[o + 6] = P.color[2]; out[o + 7] = 0;
       const ds = Math.hypot(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]) || 1;
       const lx = -pos[i * 3] / ds, ly = -pos[i * 3 + 1] / ds, lz = -pos[i * 3 + 2] / ds;
