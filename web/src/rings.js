@@ -44,6 +44,7 @@ export const MEAN_MIN = 0.42;              // a chunk is drawn as bright as the 
 export const D_GONE = 3.2;                 // a size class is gone when its largest chunk is this many CSS pixels across
 export const FULL = 0.55;                  // and fully there at this fraction of that distance
 export const CAP = [96, 56, 40];            // widest window, in cells either side of the camera, per detail level
+export const GRAIN_BASE = 504;            // km: every grain scale in ringGrainL divides it, so a camera foot in whole bases is exact
 export const FLIGHT_FLOOR_M = 100;         // the flight eases in to the ring plane no closer than this
 // mean face-on cover of one slab whose cells all hold a chunk: radii are drawn from a^-3 between half and full size
 // (mean of the square 2 ln2 / 3), and a chunk's outline fills SHAPE of its disc
@@ -159,6 +160,33 @@ fn ringGrain(hit: vec3f, pole: vec3f, fw: f32) -> f32 {
   g += (vn2(p / 0.5 + 41.0) - 0.5) * 0.5 / (1.0 + fk * fk / 0.25);
   g += (vn2(p / 0.16 + 77.0) - 0.5) * 0.6 / (1.0 + fk * fk / 0.026);
   g += (vn2(p / 0.08 + 93.0) - 0.5) * 0.7 / (1.0 + fk * fk / 0.0064);
+  return clamp(g * 0.85, -1.0, 1.0);
+}
+// The same grain for a close view, where a pixel is a metre or less. hit above is in single precision (about 7 m at two
+// planet radii), which turns every octave under a hundred metres into steps. Here the camera's foot on the ring plane
+// arrives as whole cells of GRAIN_BASE km (integers, exact) plus a small remainder, and the offset from the foot is
+// worked out against the camera, so a cell is located to millimetres. rb: base cells and rl: remainder (km) of the
+// radius from the axis, pb and pl the same for the two in-plane axes, fk twice a pixel's footprint in km.
+fn vnL(bi: vec2i, loc: vec2f) -> f32 {
+  let fl = floor(loc); let f = loc - fl; let u = f * f * (3.0 - 2.0 * f); let c = bi + vec2i(fl);
+  return mix(mix(hu(c), hu(c + vec2i(1, 0)), u.x), mix(hu(c + vec2i(0, 1)), hu(c + vec2i(1, 1)), u.x), u.y);
+}
+fn ringGrainL(rb: f32, rl: f32, pb: vec2f, pl: vec2f, fk: f32) -> f32 {
+  var g = 0.0;
+  g += (vnL(vec2i(i32(rb * 36.0), 1), vec2f(rl / 14.0, 0.0)) - 0.5) * 0.8 / (1.0 + fk * fk / 196.0);
+  g += (vnL(vec2i(i32(rb * 140.0), 2), vec2f(rl / 3.6, 0.0)) - 0.5) * 0.9 / (1.0 + fk * fk / 13.0);
+  g += (vnL(vec2i(i32(rb * 560.0), 3), vec2f(rl / 0.9, 0.0)) - 0.5) * 1.1 / (1.0 + fk * fk / 0.81);
+  g += (vnL(vec2i(i32(rb * 2100.0), 4), vec2f(rl / 0.24, 0.0)) - 0.5) * 1.2 / (1.0 + fk * fk / 0.058);
+  g += (vnL(vec2i(i32(rb * 5040.0), 5), vec2f(rl / 0.1, 0.0)) - 0.5) * 1.2 / (1.0 + fk * fk / 0.01);
+  g += (vnL(vec2i(i32(pb.x * 315.0) + 17, i32(pb.y * 315.0) + 17), pl / 1.6) - 0.5) * 0.4 / (1.0 + fk * fk / 2.6);
+  g += (vnL(vec2i(i32(pb.x * 1008.0) + 41, i32(pb.y * 1008.0) + 41), pl / 0.5) - 0.5) * 0.5 / (1.0 + fk * fk / 0.25);
+  g += (vnL(vec2i(i32(pb.x * 3150.0) + 77, i32(pb.y * 3150.0) + 77), pl / 0.16) - 0.5) * 0.6 / (1.0 + fk * fk / 0.026);
+  g += (vnL(vec2i(i32(pb.x * 6300.0) + 93, i32(pb.y * 6300.0) + 93), pl / 0.08) - 0.5) * 0.7 / (1.0 + fk * fk / 0.0064);
+  // finer still, radial ringlets of tens of metres and grain of a few metres, there only where a pixel is smaller than they are
+  g += (vnL(vec2i(i32(rb * 16800.0), 6), vec2f(rl / 0.03, 0.0)) - 0.5) * 1.0 / (1.0 + fk * fk / 0.0036);
+  g += (vnL(vec2i(i32(rb * 50400.0), 7), vec2f(rl / 0.01, 0.0)) - 0.5) * 0.9 / (1.0 + fk * fk / 0.0004);
+  g += (vnL(vec2i(i32(pb.x * 12600.0) + 5, i32(pb.y * 12600.0) + 5), pl / 0.04) - 0.5) * 0.7 / (1.0 + fk * fk / 0.0016);
+  g += (vnL(vec2i(i32(pb.x * 33600.0) + 9, i32(pb.y * 33600.0) + 9), pl / 0.015) - 0.5) * 0.7 / (1.0 + fk * fk / 0.0005);
   return clamp(g * 0.85, -1.0, 1.0);
 }
 // The planet's shadow on the ring plane at hit (planet radii from the centre), 1 in sunlight and 0 in the umbra. The
