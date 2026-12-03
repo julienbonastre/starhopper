@@ -63,6 +63,11 @@ const OMEGA = 1.3333e-6;
 const OLD = vec3f(1.0, 0.79, 0.54);
 const YOUNG = vec3f(0.66, 0.80, 1.0);
 const HII = vec3f(1.0, 0.28, 0.42);
+// Seen from inside a disc (the Milky Way from the Sun) the dust is a third as opaque as the model has it from outside:
+// at full strength the lane near the Sun hid the bulge and the whole band behind a broad black slab. And the light is
+// lifted and made near-neutral (HOMEGAIN), as a photograph's white balance would, so the band is not brown smoke.
+const KIN = 0.28;
+const HOMEGAIN = vec3f(1.6, 1.75, 1.95);
 const RBAR = 0.3;      // a bar's half-length, in galaxy radii (the Milky Way's: about 4 kpc of 13.4)
 // emission (rgb, luminosity per unit volume for a galaxy of unit radius and unit luminosity) and dust (a) at q.
 // Fractal noise for structure, five octaves from about a thirteenth of the radius down. Each octave is used only
@@ -502,7 +507,8 @@ fn bvColour(bv: f32) -> vec3f {
   else { c.r = clamp(1.292936 * pow(x - 60.0, -0.1332047), 0.0, 1.0); c.g = clamp(1.129891 * pow(x - 60.0, -0.0755148), 0.0, 1.0); }
   if (x >= 66.0) { c.b = 1.0; } else if (x <= 19.0) { c.b = 0.0; } else { c.b = clamp(0.543207 * log(x - 10.0) - 1.196254, 0.0, 1.0); }
   c = pow(c, vec3f(2.2));
-  return mix(vec3f(1.0), c / dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1.25);
+  // pushed past the true colour for richer stars; never below zero, or a red star's glow takes blue out of the sky
+  return max(mix(vec3f(1.0), c / dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1.25), vec3f(0.0));
 }
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   var o: VO; o.pos = vec4f(0.0, 0.0, 2.0, 1.0);
@@ -645,17 +651,22 @@ fn dustCol(ro: vec3f, rd: vec3f, a: f32, b: f32, hd: f32, hr: f32) -> f32 {
     if (abs(rd.z) > 1e-5) { tE = min(tE, max((-zs - ro.z) / rd.z, (zs - ro.z) / rd.z)); }
     let hd = P.hz * 0.32; let hr = P.h * 1.5;
     let tau = min(1.0, tE * wall) * dustCol(ro, rd, 0.0, min(t, tE), hd, hr) / max(dustCol(ro, rd, 0.0, min(1.0 / wall, tE), hd, hr), 1e-12);
-    pk *= exp(-tau);
+    // (dust only ever dims: a column that comes out negative or not a number would otherwise brighten the star
+    // without limit, and one such star floods the bloom across a block of the screen)
+    pk *= exp(-clamp(tau, 0.0, 30.0));
   }
-  if (pk < 0.0012) { return; }
+  if (!(pk >= 0.0012 && pk < 1.0)) { return; }
   // the galaxy's light where the star is (a property of the place, the same from wherever it is seen)
   let sd = f32(v.id.y & 1023u); let q = ro + relq;
   let e = galEmit(q, q, P, sd, 1.0, 10.0, 0.0, 0.0);
-  let l = dot(e.rgb, vec3f(0.3333));
+  // (kept from going below zero or dividing by next to nothing: one star with an enormous or negative colour
+  // floods the bloom across a block of the screen)
+  let er = max(e.rgb, vec3f(0.0));
+  let l = dot(er, vec3f(0.3333));
   if (u2.x >= S.keep * (S.geo.z + 5.0 * (1.0 - S.geo.z) * wz4) * l * v.lum / v.R / 0.02296) { return; }
   // colour: the light it stands for (old and warm, young and blue in the arms), each star a little its own
-  var col = mix(e.rgb / max(l, 1e-9), mix(vec3f(1.0, 0.76, 0.5), vec3f(0.7, 0.83, 1.0), u2.z * u2.z), 0.4);
-  col = mix(vec3f(1.0), col / dot(col, vec3f(0.2126, 0.7152, 0.0722)), 0.85);
+  var col = mix(er / max(l, 1e-9), mix(vec3f(1.0, 0.76, 0.5), vec3f(0.7, 0.83, 1.0), u2.z * u2.z), 0.4);
+  col = clamp(mix(vec3f(1.0), col / max(dot(col, vec3f(0.2126, 0.7152, 0.0722)), 1e-3), 0.85), vec3f(0.0), vec3f(4.0));
   let k = atomicAdd(&count.n, 1u);
   if (k < ${FAR_MAX}u) { stars[k] = Star(vec4f(p.xy, pk, 0.0), vec4f(col, 0.0)); }
 }
@@ -867,9 +878,12 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     // spheroid has outside it is summed without sampling (see bulgeRay): before the slab, behind it, or all the way
     // where the ray misses it. (outK: only for a camera that is itself outside the slab or the galaxy. From within,
     // the sky is as it was.)
-    var outK = 0.0; let tIn = t0; var Pm = P; var B: BulRay; var front = 0.0;
+    var outK = 0.0; var inW = 0.0; let tIn = t0; var Pm = P; var B: BulRay; var front = 0.0;
     if (P.fb < 0.999) {
       let zs = max(max(select(P.hz * 7.0, P.hz * 3.2, P.irr > 0.5), P.hzt * 2.8), P.rb * 2.2 * P.qz * step(0.01, P.fb) + 0.02);
+      // inW: how far the camera is at home in this disc: 1 within the thin layer of stars and dust, easing to 0 a few
+      // scale heights above it (well short of the slab's faces, which the bulge pushes far out) and past the rim
+      inW = (1.0 - smoothstep(1.5 * P.hz, 4.0 * P.hz, abs(ro.z))) * (1.0 - smoothstep(1.3, 1.7, length(ro)));
       if (OUTSIDE) { outK = 1.0 - (1.0 - smoothstep(0.5 * zs, zs, abs(ro.z))) * (1.0 - smoothstep(1.3, 1.7, length(ro))); Pm.rag = outK; }
       var hit = true;
       if (abs(rd.z) > 1e-5) {
@@ -889,6 +903,8 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     // path through the slab would put them on planes parallel to the disc, which seen edge-on are ruled streaks.)
     let within = t0 <= 0.0;
     let N = V.steps;
+    let kap = V.kappa * mix(1.0, KIN, inW);
+    let tint = mix(vec3f(1.0), HOMEGAIN, vec3f(inW));
     var acc = vec3f(0.0); var tr = 1.0; var prev = t0; var tau = 0.0; var te = 0.0;
     let sd = f32(v.id.y & 1023u);
     for (var s = 0.0; s < N; s += 1.0) {
@@ -905,12 +921,12 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
       var e = galEmit(ro + rd * t, ro + rd * ts, Pm, sd, 1.0, ts, ts * V.pix, 1.0);
       // the camera's own neighbourhood is left to individual stars (catalogued or fill): the model supplies only
       // the light from farther off, which keeps the sky dark away from the plane
-      e = vec4f(e.rgb * smoothstep(0.0, 0.05, t), e.a);
-      let a = exp(-e.a * V.kappa * dt);
+      e = vec4f(e.rgb * tint * smoothstep(0.0, 0.05, t), e.a);
+      let a = exp(-e.a * kap * dt);
       acc += tr * e.rgb * dt * (1.0 + a) * 0.5;
       tr *= a;
       // (for the far stars: where along the ray the dust's optical depth reaches 1)
-      let dtau = e.a * V.kappa * dt;
+      let dtau = e.a * kap * dt;
       if (te <= 0.0 && tau + dtau >= 1.0) { te = ts - dt * 0.5 + dt * (1.0 - tau) / dtau; }
       tau += dtau;
       if (tr < 0.01) { break; }
