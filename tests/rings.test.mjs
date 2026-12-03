@@ -138,3 +138,9 @@ test('the shadow leaves a floor of light on the rings and never changes their op
   // the penumbra: at least as wide as the Sun's disc makes it (0.00097 rad across at Saturn, so half of that either side)
   assert.ok(R.PEN_SUN >= 0.00097 / 2);
 });
+
+test('close grain: every cell size divides the exact base, so the camera foot in whole bases places cells exactly', () => {
+  const w = R.ringWgsl(0), pairs = [...w.matchAll(/vnL\(vec2i\((?:i32\()?(?:rb|pb\.[xy]) \* (\d+(?:\.\d+)?)\)?[^;]*?(?:rl|pl) \/ (\d+(?:\.\d+)?)/g)];
+  assert.ok(pairs.length >= 13);
+  for (const [, mul, size] of pairs) assert.ok(Math.abs(+mul * +size - R.GRAIN_BASE) < 1e-6, `${mul} x ${size}`);
+});
