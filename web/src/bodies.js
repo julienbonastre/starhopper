@@ -29,6 +29,21 @@ fn vnoise(p: vec3f) -> f32 {
   let i = floor(p); var f = p - i; f = f * f * (3.0 - 2.0 * f);
   return textureSampleLevel(noiseTex, noiseSmp, (i + f + 0.5) / 64.0, 0.0).r;
 }
+// The same noise with the trilinear mix done in the shader. The sampler's own filter weighs the two texels with only
+// 8 bits (256 steps a texel); on the coarse cloud octaves, where a cell is thousands of kilometres, that is a step every
+// few kilometres, and the steep cloud-cover threshold turns each into a visible block from low orbit.
+var<private> exactNoise = false;
+fn vnoiseP(p: vec3f) -> f32 {
+  if (!exactNoise) { return vnoise(p); }
+  let i = floor(p); var f = p - i; f = f * f * (3.0 - 2.0 * f);
+  let b = vec3i(i) & vec3i(63);
+  let c = (b + vec3i(1)) & vec3i(63);
+  let x0 = mix(textureLoad(noiseTex, vec3i(b.x, b.y, b.z), 0).r, textureLoad(noiseTex, vec3i(c.x, b.y, b.z), 0).r, f.x);
+  let x1 = mix(textureLoad(noiseTex, vec3i(b.x, c.y, b.z), 0).r, textureLoad(noiseTex, vec3i(c.x, c.y, b.z), 0).r, f.x);
+  let x2 = mix(textureLoad(noiseTex, vec3i(b.x, b.y, c.z), 0).r, textureLoad(noiseTex, vec3i(c.x, b.y, c.z), 0).r, f.x);
+  let x3 = mix(textureLoad(noiseTex, vec3i(b.x, c.y, c.z), 0).r, textureLoad(noiseTex, vec3i(c.x, c.y, c.z), 0).r, f.x);
+  return mix(mix(x0, x1, f.y), mix(x2, x3, f.y), f.z);
+}
 struct VO {
   @builtin(position) pos: vec4f, @location(0) uv: vec2f,
   @location(1) @interpolate(flat) c: vec4f,        // centre in body radii (camera at the origin), kind
@@ -171,15 +186,16 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
       } else if (kind == 1.0) {
         // Weather: the Blue Marble is a cloud-free mosaic, so the clouds are a model. Fractal noise on the sphere,
         // swirled, and thickest along the equator and the two storm belts.
-        var cp = e * 2.6; cp += (vec3f(vnoise(cp * 0.9 + 4.0), vnoise(cp.yzx * 0.9 + 9.0), vnoise(cp.zxy * 0.9)) - 0.5) * 1.6;
-        let cf = vnoise(cp) * 0.36 + vnoise(cp * 2.3 + 7.1) * 0.28 + vnoise(cp * 5.3 + 2.9) * 0.21 + (vnoise(cp * 12.1 + 5.5) * 0.15 - 0.075) * smoothstep(8.0, 60.0, i.col.a) + 0.075;
+        exactNoise = i.col.a > 500.0;                    // only from close in, where the planet is wide on screen
+        var cp = e * 2.6; cp += (vec3f(vnoiseP(cp * 0.9 + 4.0), vnoiseP(cp.yzx * 0.9 + 9.0), vnoiseP(cp.zxy * 0.9)) - 0.5) * 1.6;
+        let cf = vnoiseP(cp) * 0.36 + vnoiseP(cp * 2.3 + 7.1) * 0.28 + vnoiseP(cp * 5.3 + 2.9) * 0.21 + (vnoiseP(cp * 12.1 + 5.5) * 0.15 - 0.075) * smoothstep(8.0, 60.0, i.col.a) + 0.075;
         let belt = 0.05 * cos(e.z * 10.5) - 0.07 * smoothstep(0.1, 0.45, abs(abs(e.z) - 0.42)) + 0.05;
         // fine structure once the clouds are close enough to show it
-        let fine = (vnoise(cp * 27.0 + 1.7) - 0.5) * 0.10 + (vnoise(cp * 61.0 + 8.3) - 0.5) * 0.07;
+        let fine = (vnoiseP(cp * 27.0 + 1.7) - 0.5) * 0.10 + (vnoiseP(cp * 61.0 + 8.3) - 0.5) * 0.07;
         let cover = smoothstep(0.55, 0.66, cf + belt + fine * near) * 0.92;
         // the same field a little way toward the Sun: where it is cloudy there, this ground is in shadow
         let cps = cp + l * 0.035;
-        let shade = smoothstep(0.55, 0.66, vnoise(cps) * 0.36 + vnoise(cps * 2.3 + 7.1) * 0.28 + vnoise(cps * 5.3 + 2.9) * 0.21 + 0.075 + belt) * near;
+        let shade = smoothstep(0.55, 0.66, vnoiseP(cps) * 0.36 + vnoiseP(cps * 2.3 + 7.1) * 0.28 + vnoiseP(cps * 5.3 + 2.9) * 0.21 + 0.075 + belt) * near;
         let day = smoothstep(-0.08, 0.22, lit);
         let water = smoothstep(0.03, 0.12, t.b - max(t.r, t.g)) * (1.0 - cover);
         let hv = normalize(l - d);
