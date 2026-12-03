@@ -63,6 +63,11 @@ const OMEGA = 1.3333e-6;
 const OLD = vec3f(1.0, 0.79, 0.54);
 const YOUNG = vec3f(0.66, 0.80, 1.0);
 const HII = vec3f(1.0, 0.28, 0.42);
+// Seen from inside a disc (the Milky Way from the Sun) the dust is a third as opaque as the model has it from outside:
+// at full strength the lane near the Sun hid the bulge and the whole band behind a broad black slab. And the light is
+// lifted and made near-neutral (HOMEGAIN), as a photograph's white balance would, so the band is not brown smoke.
+const KIN = 0.28;
+const HOMEGAIN = vec3f(1.6, 1.75, 1.95);
 const RBAR = 0.3;      // a bar's half-length, in galaxy radii (the Milky Way's: about 4 kpc of 13.4)
 // emission (rgb, luminosity per unit volume for a galaxy of unit radius and unit luminosity) and dust (a) at q.
 // Fractal noise for structure, five octaves from about a thirteenth of the radius down. Each octave is used only
@@ -873,9 +878,12 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     // spheroid has outside it is summed without sampling (see bulgeRay): before the slab, behind it, or all the way
     // where the ray misses it. (outK: only for a camera that is itself outside the slab or the galaxy. From within,
     // the sky is as it was.)
-    var outK = 0.0; let tIn = t0; var Pm = P; var B: BulRay; var front = 0.0;
+    var outK = 0.0; var inW = 0.0; let tIn = t0; var Pm = P; var B: BulRay; var front = 0.0;
     if (P.fb < 0.999) {
       let zs = max(max(select(P.hz * 7.0, P.hz * 3.2, P.irr > 0.5), P.hzt * 2.8), P.rb * 2.2 * P.qz * step(0.01, P.fb) + 0.02);
+      // inW: how far the camera is at home in this disc: 1 within the thin layer of stars and dust, easing to 0 a few
+      // scale heights above it (well short of the slab's faces, which the bulge pushes far out) and past the rim
+      inW = (1.0 - smoothstep(1.5 * P.hz, 4.0 * P.hz, abs(ro.z))) * (1.0 - smoothstep(1.3, 1.7, length(ro)));
       if (OUTSIDE) { outK = 1.0 - (1.0 - smoothstep(0.5 * zs, zs, abs(ro.z))) * (1.0 - smoothstep(1.3, 1.7, length(ro))); Pm.rag = outK; }
       var hit = true;
       if (abs(rd.z) > 1e-5) {
@@ -895,6 +903,8 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     // path through the slab would put them on planes parallel to the disc, which seen edge-on are ruled streaks.)
     let within = t0 <= 0.0;
     let N = V.steps;
+    let kap = V.kappa * mix(1.0, KIN, inW);
+    let tint = mix(vec3f(1.0), HOMEGAIN, vec3f(inW));
     var acc = vec3f(0.0); var tr = 1.0; var prev = t0; var tau = 0.0; var te = 0.0;
     let sd = f32(v.id.y & 1023u);
     for (var s = 0.0; s < N; s += 1.0) {
@@ -911,12 +921,12 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
       var e = galEmit(ro + rd * t, ro + rd * ts, Pm, sd, 1.0, ts, ts * V.pix, 1.0);
       // the camera's own neighbourhood is left to individual stars (catalogued or fill): the model supplies only
       // the light from farther off, which keeps the sky dark away from the plane
-      e = vec4f(e.rgb * smoothstep(0.0, 0.05, t), e.a);
-      let a = exp(-e.a * V.kappa * dt);
+      e = vec4f(e.rgb * tint * smoothstep(0.0, 0.05, t), e.a);
+      let a = exp(-e.a * kap * dt);
       acc += tr * e.rgb * dt * (1.0 + a) * 0.5;
       tr *= a;
       // (for the far stars: where along the ray the dust's optical depth reaches 1)
-      let dtau = e.a * V.kappa * dt;
+      let dtau = e.a * kap * dt;
       if (te <= 0.0 && tau + dtau >= 1.0) { te = ts - dt * 0.5 + dt * (1.0 - tau) / dtau; }
       tau += dtau;
       if (tr < 0.01) { break; }
