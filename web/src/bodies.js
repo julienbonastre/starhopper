@@ -237,7 +237,7 @@ fn ringshine(n: vec3f, l: vec3f, s: vec3f) -> f32 {
           // eye or a camera sees (the bold Y and C shapes are ultraviolet), so keep only a faint, broad tonal variation of
           // it: its brightness pulled most of the way to the mean, its colour replaced by a flat pale yellow-white.
           let vl = dot(t, vec3f(0.3, 0.59, 0.11)) / 0.6;
-          let pale = vec3f(0.84, 0.66, 0.31) * (1.0 + (vl - 1.0) * 0.6);
+          let pale = vec3f(1.0, 0.88, 0.6) * 1.05 * (1.0 + (vl - 1.0) * 0.35);
           body = pale * max(lit, 0.0) * (0.45 + 0.55 * mu);
         } else {
           body = t * grain * 1.7 * max(lit, 0.0) * (0.45 + 0.55 * mu);
