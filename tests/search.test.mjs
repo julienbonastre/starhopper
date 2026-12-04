@@ -1,7 +1,8 @@
 // Search ranking: how close the name is to what was typed, then how well known the thing is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rank } from '../web/src/search.js';
+import { rank, holeRows } from '../web/src/search.js';
+import { readFileSync } from 'node:fs';
 
 // rows as the page builds them: key, shown name, position, stop, magnitude, kind, radius, fame (0 Solar System, 1 famous, 2 or missing the rest)
 let at = 0;
@@ -53,4 +54,26 @@ test('what was there before still holds: Messier and NGC numbers without the spa
   assert.deepEqual(names(index, 'ngc'), ['M 4', 'NGC 1', 'NGC 10']);    // all three start with it: the Messier object is the famous one
   assert.deepEqual(names(index, '   '), []);
   assert.deepEqual(names(index, 'zzz'), []);
+});
+
+// rows with a kind (row[7]) as the page builds them
+const krow = (name, kind, fame) => { const r = [name.toLowerCase(), name, ++at, 0, 0, 0, 0, kind, 0]; if (fame !== undefined) r.push(fame); return r; };
+
+test('a kind typed in place of a name lists the well known of that kind', () => {
+  const holes = JSON.parse(readFileSync(new URL('../data/black-holes.json', import.meta.url))).holes.sort((a, b) => (a[12] === 'gaia') - (b[12] === 'gaia'));
+  const index = [krow('Black Eye Galaxy', 1, 1), krow('Andromeda Galaxy', 1, 1), krow('PGC 12345', 1, 2), krow('Orion Nebula', 3, 1), krow('Pleiades', 3, 1), krow('NGC 1 nebula', 3, 2),
+    krow('Earth', 2, 0), krow('Sirius', 0, 1), krow('Nebula Star', 0, 1), ...holes.flatMap(holeRows)];
+  const bh = names(index, 'black hole', 7);
+  assert.equal(new Set(bh).size, 7);
+  assert.deepEqual(new Set(bh.slice(0, 4)), new Set(['Sagittarius A*', 'Cygnus X-1', 'V404 Cygni', 'A0620-00']));
+  assert.ok(bh.slice(4).every((n) => n.startsWith('Gaia BH')));
+  const b = names(index, 'black', 7);
+  assert.equal(b[0], 'Black Eye Galaxy'); assert.ok(['Sagittarius A*', 'Cygnus X-1', 'V404 Cygni', 'A0620-00'].includes(b[1])); assert.equal(b.length, 7);
+  assert.deepEqual(names(index, 'nebula', 7), ['Nebula Star', 'Orion Nebula', 'Pleiades', 'NGC 1 nebula']);   // a name that starts with it, then the kind, the well known first
+  assert.deepEqual(names(index, 'galaxy', 7), ['Black Eye Galaxy', 'Andromeda Galaxy', 'PGC 12345']);
+  assert.deepEqual(names(index, 'planets', 7), ['Earth']);
+  assert.ok(!names(index, 'bla', 7).some((n) => /BH|Cygn|A0620|Sagitt/.test(n)));   // three letters are not yet a kind
+  assert.equal(names(index, 'sgr a', 1)[0], 'Sagittarius A*');
+  assert.equal(names(index, 'gaia bh3', 1)[0], 'Gaia BH3');
+  assert.equal(names(index, 'sirius', 1)[0], 'Sirius');
 });
