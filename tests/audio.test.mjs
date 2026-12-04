@@ -56,3 +56,17 @@ test('the one looped buffer (2 s of noise) has a seam no bigger than its own nei
     assert.ok(Math.abs(d[0]) <= 1 && Math.abs(d[d.length - 1]) <= 1);
   }
 });
+
+import { soundAllowed, IDLE_S, BLUR_GRACE_S } from '../web/src/audio.js';
+test('the sound gate: each rule alone stops it, the user setting always wins', () => {
+  const ok = { visible: true, focused: true, menuOpen: false, idleS: 5, userEnabled: true };
+  assert.equal(soundAllowed(ok), true);
+  assert.equal(soundAllowed({ ...ok, visible: false }), false, 'hidden tab');
+  assert.equal(soundAllowed({ ...ok, focused: false }), false, 'focus lost past the grace');
+  assert.equal(soundAllowed({ ...ok, menuOpen: true }), false, 'menu open');
+  assert.equal(soundAllowed({ ...ok, idleS: IDLE_S - 1 }), true);
+  assert.equal(soundAllowed({ ...ok, idleS: IDLE_S }), false, 'ten minutes without input');
+  assert.equal(soundAllowed({ ...ok, userEnabled: false }), false, 'muted by the user');
+  assert.equal(soundAllowed({ visible: true, focused: true, menuOpen: false, idleS: 0, userEnabled: false }), false);
+  assert.equal(BLUR_GRACE_S, 20); assert.equal(IDLE_S, 600);
+});
