@@ -14,7 +14,7 @@ import { initDeep } from './deep.js';
 import { initMarkers } from './markers.js';
 import { initBeyond } from './beyond.js';
 import { initWeb } from './web.js';
-import { setSound, setVolume, setEngine, updateSound, level, renderTest, audioStats, audioStatsLine } from './audio.js';
+import { setSound, setMenuOpen, setVolume, setEngine, updateSound, level, renderTest, audioStats, audioStatsLine } from './audio.js';
 import { PLANETS, orbitPoints, jdNow } from './solar.js';
 import { retarget } from './flight.js';
 import { facts, wiki } from './info.js';
@@ -574,6 +574,7 @@ async function main() {
   const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   function frame(now) {
     requestAnimationFrame(frame);
+    setMenuOpen(!body.classList.contains('fly'));   // the menu is a pause for the sound too
     pacer.raf((now - lastRaf) / 1000); lastRaf = now;
     if (document.hidden || busy) { last = now; return; }
     if (pacer.skip((now - last) / 1000 + 0.0005)) return;   // aiming for a whole fraction of the display's rate: this refresh is sat out

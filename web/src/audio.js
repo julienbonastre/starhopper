@@ -95,7 +95,7 @@ export function audioStats() {
     paramWritesPerSec: +stat.rate.toFixed(2), renderLoad: stat.load == null ? null : +stat.load.toFixed(2), renderPeakLoad: stat.peakLoad == null ? null : +stat.peakLoad.toFixed(2), underrunRatio: stat.underrun == null ? null : +stat.underrun.toFixed(4),
     underrunEvents: ps && ps.underrunEvents != null ? ps.underrunEvents : null, underrunMs: ps && ps.underrunDuration != null ? Math.round(ps.underrunDuration * 1000) : null, reverbSecs, volume, gain: +gainOf(volume).toFixed(3) };
 }
-export const _ctx = () => ctx, _out = () => out;
+export const _ctx = () => ctx, _out = () => out, _master = () => master;
 export function audioStatsLine() { const a = audioStats(); return a.built === false ? 'audio off' : `audio ${a.state} ${a.sampleRate} Hz  lat ${a.baseLatencyMs}/${a.outputLatencyMs} ms  writes ${a.paramWritesPerSec}/s  load ${a.renderLoad ?? '-'}  underruns ${a.underrunEvents ?? a.underrunRatio ?? '-'}`; }
 // one chord: each note a pair of detuned voices through a soft low-pass, swelling for seconds and fading for longer
 function chord(root, t) {
@@ -121,23 +121,69 @@ function bell(root, t, semi, amp) {
   g.connect(pan); pan.connect(music);
 }
 
+// ---- sound only while the app is in use ----
+// The sound plays only while the tab is visible, the window has focus (or lost it less than BLUR_GRACE_S ago), the
+// menu is closed and there was input in the last IDLE_S seconds. Otherwise it fades out, then the context is
+// suspended; it resumes and fades in when all four hold again. The user's own sound setting always wins: a gate
+// that never starts or un-mutes sound that is off.
+export const BLUR_GRACE_S = 20, IDLE_S = 600, FADE_OUT_S = 1, FADE_IN_S = 1.5;
+export const TIMING = { blurGraceS: BLUR_GRACE_S, idleS: IDLE_S, fadeOutS: FADE_OUT_S, fadeInS: FADE_IN_S };   // mutable, for tests
+// the whole decision, pure: focused means focused or within the grace period; idleS is seconds since the last input
+export function soundAllowed({ visible, focused, menuOpen, idleS, userEnabled }, idleLimit = IDLE_S) {
+  return !!(userEnabled && visible && focused && !menuOpen && idleS < idleLimit);
+}
+const gate = { menuOpen: false, graceOver: false, lastInput: 0, blurTimer: 0, fadeTimer: 0, paused: false };
+const hasDom = typeof window !== 'undefined' && typeof document !== 'undefined';
+const nowS = () => performance.now() / 1000;
+const gateInputs = () => ({ visible: !hasDom || document.visibilityState === 'visible', focused: !gate.graceOver, menuOpen: gate.menuOpen, idleS: nowS() - gate.lastInput, userEnabled: on });
+export const _gate = () => ({ ...gateInputs(), paused: gate.paused });
+function applyGate() {
+  if (!ctx || !on) return;                                       // never started, or the user turned it off: nothing to do
+  const allow = soundAllowed(gateInputs(), TIMING.idleS);
+  if (!allow && !gate.paused) {
+    gate.paused = true; clearTimeout(gate.fadeTimer);
+    aimed.delete(master.gain); aim(master.gain, 0, ctx.currentTime, TIMING.fadeOutS / 4);
+    gate.fadeTimer = setTimeout(() => { if (gate.paused && ctx) ctx.suspend?.(); }, TIMING.fadeOutS * 1000 + 100);
+  } else if (allow && gate.paused) {
+    gate.paused = false; clearTimeout(gate.fadeTimer);
+    Promise.resolve(ctx.resume()).catch(() => {});
+    aimed.delete(master.gain); aim(master.gain, gainOf(volume), ctx.currentTime, TIMING.fadeInS / 4);
+    nextChord = Math.max(nextChord, ctx.currentTime + 0.3); nextBell = Math.max(nextBell, ctx.currentTime + 6);
+  }
+}
+// the menu (the pause) is open or closed: main.js says so
+export function setMenuOpen(open) { if (gate.menuOpen === open) return; gate.menuOpen = open; applyGate(); }
+// real input only (an autopilot flight is not): resumes after an idle fade
+export function noteInput() { gate.lastInput = nowS(); if (gate.paused) applyGate(); }
+if (hasDom) {
+  gate.lastInput = nowS(); gate.graceOver = false;
+  for (const ev of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart']) addEventListener(ev, noteInput, { passive: true, capture: true });
+  document.addEventListener('visibilitychange', applyGate);
+  addEventListener('blur', () => { clearTimeout(gate.blurTimer); gate.blurTimer = setTimeout(() => { gate.graceOver = true; applyGate(); }, TIMING.blurGraceS * 1000); });
+  addEventListener('focus', () => { clearTimeout(gate.blurTimer); gate.graceOver = false; applyGate(); });
+  setInterval(applyGate, 1000);                                  // the idle limit passes without any event
+}
+
 // turn the sound on or off (must be called from a user gesture the first time)
 export function setSound(want) {
   if (want && !ctx) { try { build(); } catch { return false; } }
   if (!ctx) return false;
-  on = want;
-  if (want) ctx.resume();
-  aimed.delete(master.gain); aim(master.gain, want ? gainOf(volume) : 0, ctx.currentTime, 0.6);
-  if (want) { nextChord = Math.max(nextChord, ctx.currentTime + 0.3); nextBell = Math.max(nextBell, ctx.currentTime + 6); }
+  on = want; clearTimeout(gate.fadeTimer);
+  if (want) { gate.lastInput = nowS(); gate.paused = false; }
+  const allow = !want || soundAllowed(gateInputs(), TIMING.idleS);
+  if (want) { if (allow) ctx.resume(); else gate.paused = true; }
+  aimed.delete(master.gain); aim(master.gain, want && allow ? gainOf(volume) : 0, ctx.currentTime, 0.6);
+  if (want && allow) { nextChord = Math.max(nextChord, ctx.currentTime + 0.3); nextBell = Math.max(nextBell, ctx.currentTime + 6); }
+  if (want && !allow) gate.fadeTimer = setTimeout(() => { if (gate.paused && ctx) ctx.suspend?.(); }, 1100);
   return on;
 }
 // how loud the engine is (the drone and the rush of speed) against the music, 0..1
 export function setEngine(v) { engine = v; }
 // 0..1; takes effect at once when the sound is on
-export function setVolume(v) { volume = v; if (ctx && on) { aimed.delete(master.gain); aim(master.gain, gainOf(volume), ctx.currentTime, 0.08); } }
+export function setVolume(v) { volume = v; if (ctx && on && !gate.paused) { aimed.delete(master.gain); aim(master.gain, gainOf(volume), ctx.currentTime, 0.08); } }
 // a few times a second: speed as a 0..1 measure of how fast the view is changing, scale 0..4, closeness 0..1
 export function updateSound(speed, scale, close, at) {
-  if (!on) return;
+  if (!on || gate.paused) return;
   const t = at ?? ctx.currentTime, root = ROOT[Math.max(0, Math.min(4, scale))];
   // Each of these is asked for only when its target has moved. Called five times a second with the same value, a
   // parameter's list of pending changes grew without end (tens of thousands an hour across nine parameters), which
