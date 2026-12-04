@@ -583,7 +583,7 @@ async function main() {
   const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   function frame(now) {
     requestAnimationFrame(frame);
-    setMenuOpen(!body.classList.contains('fly'));   // the menu is a pause for the sound too
+    flight.veil = !body.classList.contains('fly'); setMenuOpen(flight.veil);   // the menu is a pause for the sound too
     pacer.raf((now - lastRaf) / 1000); lastRaf = now;
     if (document.hidden || busy) { last = now; return; }
     if (pacer.skip((now - last) / 1000 + 0.0005)) return;   // aiming for a whole fraction of the display's rate: this refresh is sat out
@@ -596,12 +596,15 @@ async function main() {
     // The nearest star's distance jumps about as stars go by, which made a held speed waver: it is followed
     // smoothly (half a second, in the logarithm). And the top third of the touch throttle is an overdrive that stops
     // slowing for single stars at all, so a galaxy can be crossed in seconds; nebulae, galaxies and planets still slow it.
-    const od = sm(0.66, 1, Math.abs(flight.thr));
+    // Shift on a keyboard is the same overdrive: without it a galaxy's own stars (a few parsecs apart) held ten times
+    // boost to tens of light years a second, an hour to cross the Milky Way.
+    const od = flight.shift && !flight.goto ? 1 : sm(0.66, 1, Math.abs(flight.thr));
     const sd = Math.min(3e8, Math.max(2e-7, stars.near.dist) || 3e8);     // no star loaded yet: as if none were near
     starCtx = state.snap ? sd : starCtx * Math.pow(sd / starCtx, 1 - Math.exp(-dt * 2));
     let ctx = starCtx * Math.pow(1e6, od);
     if (gn.id >= 0) ctx = Math.min(ctx, Math.max(gn.edge, gal.radius(gn.id) * 0.03));
-    if (show.proc) ctx = Math.min(ctx, gn.spacing * Math.pow(1e6, od));
+    // outside the disc the fill's thin outskirts must not drop the speed off a cliff (four thousand parsecs to twelve in one step, 10 kpc before the rim): it eases in with the distance to the rim
+    if (show.proc) ctx = Math.min(ctx, Math.max(gn.spacing, gn.edge * 0.05) * Math.pow(1e6, od));
     if (deep.near.id >= 0) ctx = Math.min(ctx, Math.max(deep.near.edge, deep.radius(deep.near.id) * 0.15));
     flight.context = Math.min(ctx, 3e8);
     const bn = bodies.near;
