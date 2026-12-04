@@ -11,6 +11,7 @@ export const flight = {
   context: 1,                  // distance to the nearest thing, pc (set by main each frame)
   goto: null,                  // active fly-to
   locked: false,
+  veil: false,                 // the main menu is up (set by main each frame): held keys steer nothing behind it
   tapX: 0, tapY: 0,            // where the last touch tap landed (CSS pixels)
   menu: false,                 // a touch-and-hold menu is open: the finger that opened it does not steer
   thr: 0,                      // the touch throttle strip, -1 (back) .. 1 (forward)
@@ -165,6 +166,7 @@ export const cancelGoto = () => { go.on = false; flight.goto = null; };
 
 const ease = (t) => t * t * t * (t * (6 * t - 15) + 10);
 export function updateFlight(dt) {
+  if (flight.veil) keys.clear();   // a key held as the menu opens, or pressed while it is up, moves nothing
   // look
   const sens = 0.0016;
   if (lookX || lookY) { rotateLocal(1, -lookX * sens); rotateLocal(0, -lookY * sens); lookX = lookY = 0; }
