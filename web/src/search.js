@@ -21,21 +21,30 @@ export function kindOf(q) {
   for (const [w, k] of KINDS) if (w === q) { kind = k; whole = true; break; } else if (kind < 0 && q.length >= 4 && w.startsWith(q)) kind = k;
   return kind < 0 ? null : { kind, whole };
 }
-export function rank(index, text, max = 7) {
+// the sort key of a row listed for its kind: the well known first, then the brightest as seen from Earth
+const kindKey = (r) => [1.5, r[9] ?? 2, r[6] <= -90 ? 0 : r[6] + 5 * Math.log10(Math.max(1e-9, Math.hypot(r[2], r[3], r[4])) / 10), r];
+function distinct(hits, max) {
+  hits.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);   // the sort is stable: what is left equal stays in index order
+  const out = [], seen = new Set();
+  for (const [, , , r] of hits) { const key = r[1] + r[2]; if (seen.has(key)) continue; seen.add(key); out.push(r); if (out.length >= max) break; }
+  return out;
+}
+// Every row of one kind (the type chips under the search box), in the order typing that kind's word gives.
+export function listKind(index, kind, max = 7) { return distinct(index.filter((r) => r[7] === kind).map(kindKey), max); }
+// With a kind given (a chip), only rows of that kind: no text lists them all, text ranks them by name.
+export function rank(index, text, max = 7, only = null) {
+  if (only !== null) { if (!text.trim()) return listKind(index, only, max); index = index.filter((r) => r[7] === only); }
   const q = text.trim().toLowerCase().replace(/^m(\d)/, 'm $1').replace(/^ngc(\d)/, 'ngc $1').replace(/^ic(\d)/, 'ic $1'); if (!q) return [];
-  const hits = [], seen = new Set(), kd = kindOf(q);
+  const hits = [], kd = kindOf(q);
   for (const r of index) {
     const n = r[0]; let sc = -1;
     if (n === q) sc = 0; else if (n.startsWith(q)) sc = 1 + n.length / 1000;
     else { const at = n.indexOf(q); if (at > 0) sc = (n[at - 1] === ' ' ? 2 : 3) + n.length / 1000; }
     if (sc < 0 && q.length >= 3 && n.length < 40) { let k = 0, gaps = 0, last = -1; for (let c = 0; c < n.length && k < q.length; c++) if (n[c] === q[k]) { if (last >= 0) gaps += c - last - 1; last = c; k++; } if (k === q.length && gaps <= 3) sc = 4 + gaps / 10 + n.length / 1000; }
-    if (kd && r[7] === kd.kind && (sc < 0 || sc >= 2)) { hits.push([1.5, r[9] ?? 2, r[6] <= -90 ? 0 : r[6] + 5 * Math.log10(Math.max(1e-9, Math.hypot(r[2], r[3], r[4])) / 10), r]); continue; }
+    if (kd && r[7] === kd.kind && (sc < 0 || sc >= 2)) { hits.push(kindKey(r)); continue; }
     if (sc >= 0) hits.push([sc < 3 ? Math.floor(sc) : sc < 4.2 ? 3 : 4, r[9] ?? 2, sc, r]);   // 4.2: one letter skipped is still step four
   }
-  hits.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);   // the sort is stable: what is left equal stays in index order
-  const out = [];
-  for (const [, , , r] of hits) { const key = r[1] + r[2]; if (seen.has(key)) continue; seen.add(key); out.push(r); if (out.length >= max) break; }
-  return out;
+  return distinct(hits, max);
 }
 
 // The search rows of one black hole (a row of black-holes.json): its name and its other names. The four well-known

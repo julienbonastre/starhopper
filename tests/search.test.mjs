@@ -1,7 +1,7 @@
 // Search ranking: how close the name is to what was typed, then how well known the thing is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rank, holeRows } from '../web/src/search.js';
+import { rank, listKind, holeRows } from '../web/src/search.js';
 import { readFileSync } from 'node:fs';
 
 // rows as the page builds them: key, shown name, position, stop, magnitude, kind, radius, fame (0 Solar System, 1 famous, 2 or missing the rest)
@@ -76,4 +76,29 @@ test('a kind typed in place of a name lists the well known of that kind', () => 
   assert.equal(names(index, 'sgr a', 1)[0], 'Sagittarius A*');
   assert.equal(names(index, 'gaia bh3', 1)[0], 'Gaia BH3');
   assert.equal(names(index, 'sirius', 1)[0], 'Sirius');
+});
+
+// the type chips: a kind listed on its own, and text searched within it
+const kindRow = (name, kind, fame, mag = -99) => [name.toLowerCase(), name, ++at, 0, 0, 0, mag, kind, 0, fame];
+const chipIndex = () => [kindRow('Sirius', 0, 1, 1.4), kindRow('Milky Way', 1, 1, -20), kindRow('Andromeda', 1, 1, -21), kindRow('NGC 9', 1, 2, -18),
+  kindRow('Cygnus X-1', 5, 1), kindRow('Gaia BH1', 5, 1), kindRow('Cygnus Loop', 3, 1), kindRow('Earth', 2, 0)];
+
+test('a chip lists its kind in the order the typed type word gives', () => {
+  const index = chipIndex();
+  for (const [word, kind] of [['black holes', 5], ['galaxies', 1], ['planets', 2], ['stars', 0]])
+    assert.deepEqual(listKind(index, kind, 7).map((r) => r[1]), names(index, word, 7).filter((n) => index.find((r) => r[1] === n)[7] === kind));
+  assert.deepEqual(rank(index, '', 7, 5), listKind(index, 5, 7));
+  assert.equal(listKind(index, 1, 2).length, 2);
+});
+
+test('text within a chip only returns that kind', () => {
+  const index = chipIndex();
+  assert.deepEqual(rank(index, 'cyg', 7, 5).map((r) => r[1]), ['Cygnus X-1']);
+  assert.ok(rank(index, 'cyg', 7).some((r) => r[1] === 'Cygnus Loop'));
+  assert.deepEqual(rank(index, 'cyg', 7, 0), []);
+});
+
+test('no chip leaves the results unchanged', () => {
+  const index = chipIndex();
+  for (const q of ['cyg', 'black holes', 'galaxy', 'sirius', '']) assert.deepEqual(rank(index, q, 7, null), rank(index, q, 7));
 });

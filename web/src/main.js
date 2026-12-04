@@ -275,7 +275,8 @@ async function main() {
   // Search: the best few matches are listed as you type, ranked in search.js (how close the name is, then how
   // well known the thing is). Picking one makes it the target; its Fly button, or Enter, goes there.
   const KIND = ['star', 'galaxy', 'Solar System', 'nebula or cluster', 'planet of another star', 'black hole'];
-  const search = (text, max = 7) => rank(index, text, max);
+  let chip = null;   // the kind picked from the chips under the box, or null
+  const search = (text, max = 7) => rank(index, text, max, chip);
   let sugHits = [];
   const flyHit = (r) => { setTarget(r); launch(); flyRow(r); state.snapSoon = 0; };
   // the clear button shows only while there is text; closing the list leaves the text, clearing takes both
@@ -306,6 +307,18 @@ async function main() {
     }));
   }
   $('find').addEventListener('input', suggest);
+  // type chips: browse by kind when the names are not known. One at a time; a second tap lets go.
+  const CHIPS = [['Planets', 2], ['Stars', 0], ['Galaxies', 1], ['Nebulae & clusters', 3], ['Exoplanets', 4], ['Black holes', 5]];
+  $('kc').replaceChildren(...CHIPS.map(([label, k]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.setAttribute('aria-pressed', 'false');
+    b.onclick = () => {
+      chip = chip === k ? null : k;
+      for (const o of $('kc').children) o.setAttribute('aria-pressed', String(o === b && chip === k));
+      if (chip === null && !$('find').value.trim()) closeSug(); else suggest();
+      syncSearch();
+    };
+    return b;
+  }));
   $('find').addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { if (sugHits.length || $('sug').firstChild) { e.stopPropagation(); closeSug(); } return; }   // a second Esc reaches the menu's own handler
     e.stopPropagation();
@@ -316,9 +329,9 @@ async function main() {
     if (!hit) { const n = document.createElement('div'); n.className = 'none'; n.textContent = 'No match'; sugHits = []; $('sug').replaceChildren(n); syncSearch(); return; }
     flyHit(hit);
   });
-  $('fx').onclick = () => { clearFind(); $('find').focus(); };
+  $('fx').onclick = () => { clearFind(); if (chip !== null) suggest(); $('find').focus(); };
   // a tap anywhere else puts the list away (the text stays)
-  document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#find, #sug, #fx')) closeSug(); }, true);
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#find, #sug, #fx, #kc')) closeSug(); }, true);
   fetch(base + 'manifest.json').then((r) => r.json()).then((m) => {
     $('crb').innerHTML = m.sources.map((x) => `<p><a href="${x.home}" target="_blank" rel="noopener">${x.title}</a><br>${x.credit}. ${x.licence}.</p>`).join('') + '<p>Procedural fill (galaxy shapes, the Milky Way beyond the catalogue, fill stars) is a model, not data. Press P to hide it.</p>';
   }).catch(() => {});
