@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { quantise, unpack, encode, STEP, QUASAR_SOURCES, magCode, magOf, MAG_FAINT, MAG_UNKNOWN } from '../pipeline/quasars.mjs';
 import { distanceAt, EDGE } from '../web/src/cosmo.js';
-import { R_GPC, DENSITY, NEAR, DEEP, piles, squeeze, hash, share, gainAt, lumOf } from '../web/src/quasars.js';
+import { R_GPC, DENSITY, NEAR, DEEP, piles, squeeze, hash, share, gainAt, lumOf, MIN_HALF } from '../web/src/quasars.js';
 
 test('rows without a usable redshift or position are dropped', () => {
   for (const z of [0, -1, NaN, undefined, 1500]) assert.equal(quantise(10, 10, z), null, `z = ${z}`);
@@ -132,4 +132,17 @@ test('the layer arrives by degrees: the subset is even down to a few quasars, an
     assert.equal(share(1, h), 1);
   }
   assert.ok(share(0.01, 0.0105) > 0 && share(0.01, 0.0105) < 1, 'the newest of the subset are part way in');
+});
+
+test('a point does not sparkle: wide floor, light conserved over its area, no snapping to pixels', () => {
+  const src = readFileSync(new URL('../web/src/quasars.js', import.meta.url), 'utf8');
+  assert.ok(MIN_HALF >= 4, 'a half width under about 4 render pixels is sampled too coarsely and jumps between pixels');
+  // the vertex shader divides the light by this area; it has to be the area under the fragment profile (1 - r^2)^3 over a half width of 1
+  let area = 0; const n = 2000; for (let i = 0; i < n; i++) { const r = (i + 0.5) / n; area += 2 * Math.PI * r * (1 - r * r) ** 3 / n; }
+  const m = /light \/ \(([\d.]+) \* wide \* wide\)/.exec(src);
+  assert.ok(m && Math.abs(+m[1] - area) < 0.001, 'normalisation ' + (m && m[1]) + ' vs profile area ' + area.toFixed(4));
+  const vs = src.slice(src.indexOf('@vertex'), src.indexOf('@fragment'));
+  assert.ok(!/\b(round|floor|trunc)\(/.test(vs), 'the position must not be rounded');
+  // the subset is picked from the index and smooth functions of distance, never from the screen position
+  assert.ok(/let h1 = hash\(ii\)/.test(vs) && !/hash\(.*(p\.|pos|uv)/.test(vs));
 });
