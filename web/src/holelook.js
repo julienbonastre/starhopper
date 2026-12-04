@@ -41,3 +41,8 @@ const ss = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
 // and how much of the plain ring marker is left (gone by 40)
 export const lensAmount = (rpx) => ss(2, 10, rpx);
 export const markerFade = (rpx) => 1 - ss(14, 40, rpx);
+// the lens bends everything behind the nearest hole, so the plain marker of another, distant hole that lies within its
+// reach would be drawn displaced beside the disc as a stray ring. Those marks are faded by the lens amount, matching
+// the lens window (full bending inside 4 shadow radii of the hole on the screen, none from 10): bR is the mark's distance
+// from the hole's centre on the screen in shadow radii, amt the lensAmount.
+export const markerLensFade = (bR, amt) => 1 - amt * (1 - ss(4, 10, bR));
