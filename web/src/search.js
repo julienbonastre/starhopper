@@ -22,3 +22,12 @@ export function rank(index, text, max = 7) {
   for (const [, , , r] of hits) { const key = r[1] + r[2]; if (seen.has(key)) continue; seen.add(key); out.push(r); if (out.length >= max) break; }
   return out;
 }
+
+// The search rows of one black hole (a row of black-holes.json): its name and its other names, and one more under
+// "black hole <name>", so that typing "black hole" lists them without knowing any name. In that listing the four
+// well-known ones come first (fame 0), then the Gaia ones, shorter names first.
+export function holeRows(h) {
+  const stop = h[11] > 5000 ? 0.02 : 0.001;
+  const row = (key, fame) => [key.trim().toLowerCase(), h[0], h[1], h[2], h[3], stop, -99, 5, 0, fame];
+  return [...[h[0], ...(h[13] ? h[13].split(',') : [])].map((n) => row(n, 1)), row('black hole ' + h[0], h[12] === 'gaia' ? 1 : 0)];
+}

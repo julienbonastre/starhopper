@@ -24,7 +24,7 @@ import { initExo, orbitAU, orbitPlane, AU_PC, RE_PC, REACH } from './exo.js';
 import { initCmb } from './cmb.js';
 import { initQuasars } from './quasars.js';
 import { createPacer } from './pace.js';
-import { rank } from './search.js';
+import { rank, holeRows } from './search.js';
 import { encode as encodeShare, decode as decodeShare, TOGGLES as SHARE_TOGGLES, PAUSED as SHARE_PAUSED } from './share.js';
 
 const body = document.body, canvas = $('c');
@@ -542,7 +542,7 @@ async function main() {
     holes = initHoles(gpu, globalsBuf, bh.holes);
     for (const h of bh.holes) {
       labels.add(h[0], 'hole', h[1], h[2], h[3], NaN, 3e5, 0, 0);
-      for (const n of [h[0], ...(h[13] ? h[13].split(',') : [])]) { const row = [n.trim().toLowerCase(), h[0], h[1], h[2], h[3], h[11] > 5000 ? 0.02 : 0.001, -99, 5, 0, 1]; index.push(row); holeOf.set(row, h); }
+      for (const row of holeRows(h)) { index.push(row); holeOf.set(row, h); }
     }
     // (a few hosts are filed under another name than their planets carry, Kepler-90 under KOI-351: both are searchable)
     exoMethods = exo.methods || [];

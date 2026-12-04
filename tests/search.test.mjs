@@ -1,7 +1,8 @@
 // Search ranking: how close the name is to what was typed, then how well known the thing is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rank } from '../web/src/search.js';
+import { rank, holeRows } from '../web/src/search.js';
+import { readFileSync } from 'node:fs';
 
 // rows as the page builds them: key, shown name, position, stop, magnitude, kind, radius, fame (0 Solar System, 1 famous, 2 or missing the rest)
 let at = 0;
@@ -53,4 +54,15 @@ test('what was there before still holds: Messier and NGC numbers without the spa
   assert.deepEqual(names(index, 'ngc'), ['M 4', 'NGC 1', 'NGC 10']);    // all three start with it: the Messier object is the famous one
   assert.deepEqual(names(index, '   '), []);
   assert.deepEqual(names(index, 'zzz'), []);
+});
+
+test('"black hole" lists black holes without knowing a name: the well-known first, each once', () => {
+  const holes = JSON.parse(readFileSync(new URL('../data/black-holes.json', import.meta.url))).holes;
+  const index = [row('Blackeye Galaxy', 1), ...holes.flatMap(holeRows)];
+  const got = names(index, 'black hole', 7);
+  assert.equal(got.length, 7); assert.equal(new Set(got).size, 7);
+  assert.deepEqual(new Set(got.slice(0, 4)), new Set(['Sagittarius A*', 'Cygnus X-1', 'V404 Cygni', 'A0620-00']));
+  assert.ok(got.slice(4).every((n) => n.startsWith('Gaia BH')));
+  assert.equal(names(index, 'sgr a', 1)[0], 'Sagittarius A*');
+  assert.equal(names(index, 'gaia bh3', 1)[0], 'Gaia BH3');
 });
