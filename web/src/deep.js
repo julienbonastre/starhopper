@@ -226,7 +226,7 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             let c1 = 1.0 - abs(2.0 * s1 - 1.0); let c2 = 1.0 - abs(2.0 * s2 - 1.0);
             let v1 = mix(0.3, c1 * c1 * c1, k1); let v2 = mix(0.3, c2 * c2 * c2, k2);
             let gaps = smoothstep(0.3, 0.6, vnoise(vec3f(aa * 2.1, bb * 2.1, 0.3) + sd + 4.0));   // wisps start and stop
-            let lit = 0.02 / (0.02 + r * r);
+            let lit = 0.05 / (0.05 + r * r);
             em = mix(DUSTBLUE, vec3f(0.62, 0.76, 1.0), v1) * sheet * lit * (0.06 + (v1 * 1.6 + v2 * 0.9) * (0.15 + 0.85 * gaps)) * 6.0;
           } else {
             // dust clouds lit by starlight. A slow warp of the radius gives lobes and bays instead of a round outline
@@ -262,8 +262,9 @@ const DEFAULT = [[-2.5, 3], [-7, 20], [-3.5, 8], [-0.5, 0.2], [-4, 10], [-3, 5],
 export const SB_GAS = 0.4, SB_DUST = 0.2;
 // The Pleiades' reflection nebulosity is drawn as one patch round each bright star, at the star's own catalogued
 // position: [radius in parsecs, surface brightness as a fraction of the Orion Nebula's]. The patches are small (the
-// Merope nebula is half a degree across, 1.2 pc) and brightest at Merope and Maia.
-export const PLEIADES = { Merope: [1.5, 0.5], Maia: [1.4, 0.42], Alcyone: [1.4, 0.3], Electra: [1.3, 0.3], Taygeta: [1.0, 0.16], Atlas: [0.9, 0.1], Pleione: [0.9, 0.1], Asterope: [0.8, 0.08], Celaeno: [0.8, 0.08] };
+// Merope nebula is half a degree across, 1.2 pc; the drawn patch reaches further, as the faint outer streamers do in a
+// long exposure) and brightest at Merope and Maia.
+export const PLEIADES = { Merope: [1.9, 1.0], Maia: [1.8, 0.8], Alcyone: [1.8, 0.6], Electra: [1.6, 0.55], Taygeta: [1.2, 0.3], Atlas: [1.1, 0.2], Pleione: [1.1, 0.2], Asterope: [1.0, 0.15], Celaeno: [1.0, 0.15] };
 
 // The light of every object: its absolute magnitude (the catalogue's, or the type's default) and the surface
 // brightness its glow is drawn with (luminosity over radius squared). objs: catalogue rows; lit: the Pleiades' own
