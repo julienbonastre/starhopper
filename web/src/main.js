@@ -12,6 +12,7 @@ import { POSES, setPose, place } from './poses.js';
 import { initBodies } from './bodies.js';
 import { initDeep } from './deep.js';
 import { initMarkers } from './markers.js';
+import { initHoles } from './holes.js';
 import { initBeyond } from './beyond.js';
 import { initWeb } from './web.js';
 import { setSound, setMenuOpen, setVolume, setEngine, updateSound, level, renderTest, audioStats, audioStatsLine } from './audio.js';
@@ -23,7 +24,7 @@ import { initExo, orbitAU, orbitPlane, AU_PC, RE_PC, REACH } from './exo.js';
 import { initCmb } from './cmb.js';
 import { initQuasars } from './quasars.js';
 import { createPacer } from './pace.js';
-import { rank } from './search.js';
+import { rank, holeRows } from './search.js';
 import { encode as encodeShare, decode as decodeShare, TOGGLES as SHARE_TOGGLES, PAUSED as SHARE_PAUSED } from './share.js';
 
 const body = document.body, canvas = $('c');
@@ -70,7 +71,7 @@ async function main() {
   const cmb = initCmb(gpu, globalsBuf, base);
   const qso = initQuasars(gpu, globalsBuf, base);
   // nebulae, clusters and exoplanet hosts arrive after the first frame: until then these stand in for them
-  let deep = { count: 0, near: { id: -1, edge: Infinity }, update() {}, draw() {}, hasBig: () => false }, markers = { count: 0, update() {}, draw() {} };
+  let deep = { count: 0, near: { id: -1, edge: Infinity }, update() {}, draw() {}, hasBig: () => false }, markers = { count: 0, update() {}, draw() {} }, holes = { count: 0, update() {}, draw() {} };
   // the planets are placed for today's date (?jd= pins it, for repeatable renders)
   const jd = +(params.get('jd') || 0) || jdNow();
   const bodies = initBodies(gpu, globalsBuf, base, jd, gal.noise, LEVEL === 0 ? 0 : 2048, LEVEL);
@@ -168,8 +169,9 @@ async function main() {
     flyTo(at[0], at[1], at[2], r[5] * 0.03, 9, hostQ);
   }
   const show = { lines: false, names: false, proc: true, sound: true, exo: false, trails: true, capture: false };
-  const labelLimit = { star: 0, con: 0, body: 0, deep: 0, galaxy: 0, target: 99 };
-  const kindGain = { star: 1, con: 1, body: 1, deep: 1, galaxy: 1, target: 1 };
+  const labelLimit = { star: 0, con: 0, body: 0, deep: 0, galaxy: 0, hole: 99, target: 99 };
+  const kindGain = { star: 1, con: 1, body: 1, deep: 1, galaxy: 1, hole: 1, target: 1 };
+  const holeOf = new Map();      // a black hole's search row -> its catalogue row (see info.js)
   const tgtLabel = labels.add('', 'target', 0, 0, 0, NaN, 0, 0, -100);   // the target marker: hidden (maxDist 0) until something is picked
   let going = null, nightStale = false;   // the catalogue row a fly-to is heading for (it may move); the night viewpoint needs replacing
   const freshNight = () => { if (nightStale) { place(0, bodies.night()); nightStale = false; } };
@@ -272,7 +274,7 @@ async function main() {
   }
   // Search: the best few matches are listed as you type, ranked in search.js (how close the name is, then how
   // well known the thing is). Picking one makes it the target; its Fly button, or Enter, goes there.
-  const KIND = ['star', 'galaxy', 'Solar System', 'nebula or cluster', 'planet of another star'];
+  const KIND = ['star', 'galaxy', 'Solar System', 'nebula or cluster', 'planet of another star', 'black hole'];
   const search = (text, max = 7) => rank(index, text, max);
   let sugHits = [];
   const flyHit = (r) => { setTarget(r); launch(); flyRow(r); state.snapSoon = 0; };
@@ -383,7 +385,7 @@ async function main() {
   const infoEl = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
   function showFacts(r) {
     const cd = Math.hypot(r[2] - cam.p[0], r[3] - cam.p[1], r[4] - cam.p[2]), ed = Math.hypot(r[2] - bodies.pos(3, 0), r[3] - bodies.pos(3, 1), r[4] - bodies.pos(3, 2));
-    const f = facts(r, cd, ed, exoPlanets.get(r), exoMethods, exoOne.get(r));
+    const f = facts(r, cd, ed, exoPlanets.get(r), exoMethods, exoOne.get(r) || holeOf.get(r));
     $('inff').replaceChildren(...f.facts.flatMap(([k, v]) => [infoEl('dt', k), infoEl('dd', v)]));
     $('infl').textContent = f.line; $('infl').hidden = !f.line;
     infoAt = performance.now();
@@ -521,7 +523,7 @@ async function main() {
   let web = null, thrShown = 0, joyX = 0, joyY = 0;
   initWeb(gpu, globalsBuf, base).then((w) => { web = w; }).catch((e) => console.warn('no density grid', e));
   const extras = Promise.all([fetch(base + 'names.json').then((r) => r.json()), fetch(base + 'constellations.json').then((r) => r.json()),
-    initDeep(gpu, globalsBuf, base, gal.noise), fetch(base + 'exoplanets.json').then((r) => r.json()).catch(() => ({ hosts: [] }))]).then(([names, cons, dp, exo]) => {
+    initDeep(gpu, globalsBuf, base, gal.noise), fetch(base + 'exoplanets.json').then((r) => r.json()).catch(() => ({ hosts: [] })), fetch(base + 'black-holes.json').then((r) => r.json()).catch(() => ({ holes: [] }))]).then(([names, cons, dp, exo, bh]) => {
     for (const c of cons) {
       let cx = 0, cy = 0, cz = 0; const np = c.pts.length / 3;
       for (const l of c.lines) for (let k = 1; k < l.length; k++) { const a = l[k - 1] * 3, b = l[k] * 3; lines.add(c.pts[a], c.pts[a + 1], c.pts[a + 2], c.pts[b], c.pts[b + 1], c.pts[b + 2], 0.05, 0.085, 0.17, 0.5, LG_CON); }
@@ -535,6 +537,13 @@ async function main() {
     deep = dp; deep.seat(gal); markers = initMarkers(gpu, globalsBuf, exo.hosts);
     for (let i = 0; i < deep.count; i++) if (deep.labelled(i)) labels.add(deep.name(i), 'deep', deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.absmag(i) + 2, Infinity, deep.radius(i) * 1.2, 0, deep.radius(i));
     for (let i = 0; i < deep.count; i++) index.push([deep.name(i).toLowerCase(), deep.name(i), deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.radius(i) * 2.6, deep.absmag(i), 3, deep.radius(i), deep.labelled(i) ? 1 : 2]);
+    // Black holes: a mark each (holes.js), a label under the Names toggle, and a search row (the names and their aliases).
+    // A fly-to stops 200 AU out (the galactic centre: 0.02 pc), where the marked place is the whole view.
+    holes = initHoles(gpu, globalsBuf, bh.holes);
+    for (const h of [...bh.holes].sort((a, b) => (a[12] === 'gaia') - (b[12] === 'gaia'))) {   // the well-known first, as a search for "black hole" lists them
+      labels.add(h[0], 'hole', h[1], h[2], h[3], NaN, 3e5, 0, 0);
+      for (const row of holeRows(h)) { index.push(row); holeOf.set(row, h); }
+    }
     // (a few hosts are filed under another name than their planets carry, Kepler-90 under KOI-351: both are searchable)
     exoMethods = exo.methods || [];
     // a fly-to stops where the whole system is in view: three times its widest orbit out (83 AU if no orbit is known)
@@ -688,7 +697,7 @@ async function main() {
     if (web) web.update(state.skip.web ? 0 : sm(2.5e6, 1.2e7, gn.id >= 0 ? gn.dist : 1e9));
     deep.update((1 / Math.tan(cam.fov / 2)) * (H / pxScale) * 0.5);
     exoFade += ((show.exo ? 1 : 0) - exoFade) * (1 - Math.exp(-dt * 5));
-    markers.update(exoFade);
+    markers.update(exoFade); holes.update();
     // the planets of the system the camera is in: placed for the clock's date, with their rows, labels and any
     // target or fly-to that is on one of them carried along
     // close to one of them (within 300 of its radii), the camera is carried round with it, as it is by the Sun's planets
@@ -735,7 +744,7 @@ async function main() {
     lines.gain[LG_ORBIT] = conFade * sm(15, 150, bn.alt / bodies.radius(Math.max(bn.id, 0))) * (1 - sm(-3.3, -2.3, Math.log10(Math.max(fromSol, 1e-9))));
     lines.update();
     nameFade += ((show.names ? 1 : 0) - nameFade) * (1 - Math.exp(-dt * 5));
-    kindGain.con = conVis; kindGain.star = kindGain.body = kindGain.deep = kindGain.galaxy = nameFade;
+    kindGain.con = conVis; kindGain.star = kindGain.body = kindGain.deep = kindGain.galaxy = kindGain.hole = nameFade;
     labelT += dt;
     if (labelT > 0.25) {
       labelT = 0;
@@ -784,7 +793,7 @@ async function main() {
       if (!sk.qso) qso.draw(pass);
       if (!sk.lines) lines.draw(pass);
       if (!sk.stars) stars.draw(pass, starGain);
-      markers.draw(pass);
+      markers.draw(pass); holes.draw(pass);
       exoSys.draw(pass);
       if (!sk.bodies) bodies.draw(pass);
       if (!sk.labels) labels.draw(pass);
@@ -799,7 +808,7 @@ async function main() {
       if (!sk.beyond && beyond.on()) { seg(T_BEYOND); beyond.draw(R.pass); }
       if (!sk.qso && qso.on()) { seg(T_QSO); qso.draw(R.pass); }
       seg(T_STARS); if (!sk.lines) lines.draw(R.pass); if (!sk.stars) stars.draw(R.pass, starGain);
-      seg(T_BODIES); markers.draw(R.pass); exoSys.draw(R.pass); if (!sk.bodies) bodies.draw(R.pass);
+      seg(T_BODIES); markers.draw(R.pass); holes.draw(R.pass); exoSys.draw(R.pass); if (!sk.bodies) bodies.draw(R.pass);
       if (!sk.labels) { seg(T_LABELS); labels.draw(R.pass); }
     }
     R.pass.end();
