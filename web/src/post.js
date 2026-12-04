@@ -73,9 +73,70 @@ fn scene(uv: vec2f) -> vec3f {
 const FINAL = FS_TRI + /*wgsl*/`
 @group(0) @binding(2) var bloom: texture_2d<f32>;
 @group(0) @binding(3) var<uniform> P: vec4f;   // bloom strength, time, unused, unused
+@group(0) @binding(4) var<uniform> LD: array<vec4f, 2>;   // black hole lens: screen centre (0..1), shadow radius (fractions of the height), amount; radius 0 = no lens
+fn discLight(rho0: f32, ang: f32, faint: f32) -> vec3f {
+  // the quiet one (Sgr A*) is a smaller disc: the same profile squeezed to 3/4 of the width
+  let rho = select(rho0, 1.5 + (rho0 - 1.5) * 1.35, faint > 0.5);
+  // one point of a thin disc of gas in orbit: radius rho in shadow radii, azimuth ang in the disc's own plane.
+  // Hot and white-blue at the inner edge, orange outside; streaked along the orbit; the side coming towards us is 3 times brighter.
+  let f = pow(1.5 / max(rho, 0.5), 3.4) * smoothstep(1.3, 1.75, rho) * (1.0 - smoothstep(3.6, 5.8, rho));
+  let tx = 0.72 + 0.18 * sin(rho * 7.0 + 2.5 * sin(2.0 * ang + rho * 1.5)) + 0.1 * sin(rho * 17.0 + 2.0 * cos(3.0 * ang - rho));
+  let t = clamp((rho - 1.5) / 3.5, 0.0, 1.0);
+  var col = mix(vec3f(0.8, 1.0, 1.7), vec3f(1.0, 0.38, 0.07), pow(t, 0.45));
+  if (faint > 0.5) { col = mix(vec3f(1.0, 0.45, 0.12), vec3f(0.9, 0.18, 0.04), t); }
+  return col * f * tx * (1.0 + 0.5 * cos(ang));
+}
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
-  var c = SCENE + textureSampleLevel(bloom, smp, i.uv, 0.0).rgb * P.x;
+  var uvl = i.uv;
+  var shade = 1.0;
+  var ring = 0.0;
+  var disc = vec3f(0.0);
+  let L = LD[0];
+  let D = LD[1];
+  if (L.z > 0.0) {
+    // A black hole close by: the sky behind it is bent as by a point mass. A ray that reaches the eye at distance b from the
+    // centre comes from b - te*te/b (a negative value: the far side of the sky, the second image). Inside the shadow radius
+    // nothing arrives. The bending is faded out between 4 and 10 shadow radii so the lens ends without a seam.
+    let dims = vec2f(textureDimensions(src));
+    let asp = dims.x / dims.y;
+    let q = (i.uv - L.xy) * vec2f(asp, 1.0);
+    let b = max(length(q), 1e-6);
+    let te = L.z * 1.2;
+    let win = 1.0 - smoothstep(L.z * 4.0, L.z * 10.0, b);
+    let beta = b - win * te * te / b;
+    uvl = L.xy + q * (beta / b) / vec2f(asp, 1.0);
+    let e = 1.5 / dims.y;
+    shade = smoothstep(L.z - e, L.z + e, b);
+    let w = L.z * 0.012 + 0.8 / dims.y;
+    ring = exp(-pow((b - L.z * 1.04) / w, 2.0)) * L.w;
+    if (D.x > 0.0) {
+      // The disc, tilted about 74 degrees from face-on (an ellipse 0.28 as tall), inner edge 1.5 and outer about 5.5 shadow radii.
+      // Seen directly outside the shadow; its near half passes in front of the shadow; its far half is bent up over the top of
+      // the shadow as a halo (1.05 to 1.6 radii, brightest at the top), with a fainter thin arc under the bottom.
+      let pq = q / L.z;
+      let ca = cos(D.y);
+      let sa = sin(D.y);
+      let x = pq.x * ca - pq.y * sa;
+      let y = -(pq.x * sa + pq.y * ca);
+      let r = length(vec2f(x, y));
+      let phi = atan2(y, x);
+      let rho = length(vec2f(x, y / 0.28));
+      let nw = select(0.12, 0.3, D.z > 0.5);   // the quiet disc's front edge over the shadow is soft
+      let near = smoothstep(nw, -nw, y);
+      let direct = near + (1.0 - near) * smoothstep(1.2, 2.6, r);
+      var d = discLight(rho, atan2(y / 0.28, x), D.z) * direct * select(1.0, smoothstep(1.0, 1.25, r), D.z > 0.5);   // the quiet disc leaves the shadow dark
+      let up = clamp(y / max(r, 1e-4), -1.0, 1.0);
+      let rhoT = 1.5 + (r - 1.05) / 0.8 * 4.0;
+      let top = smoothstep(1.0, 1.08, r) * (1.0 - smoothstep(1.5, 2.0, r)) * (0.22 + 0.78 * pow(max(up, 0.0), 1.1));
+      d += discLight(rhoT, phi, D.z) * top * 4.0;
+      let rhoB = 1.5 + (r - 1.03) / 0.22 * 4.0;
+      let bot = smoothstep(1.0, 1.06, r) * (1.0 - smoothstep(1.14, 1.28, r)) * pow(max(-up, 0.0), 1.5) * 0.35;
+      d += discLight(rhoB, phi, D.z) * bot;
+      disc = d * D.x * L.w * 4.0;
+    }
+  }
+  var c = (SCENE + textureSampleLevel(bloom, smp, uvl, 0.0).rgb * P.x) * shade + vec3f(1.0, 0.92, 0.78) * ring * 0.6 + disc;
   c = c * c / (c + 0.020);                  // toe: keeps the sky black under the faint diffuse light
   c = 1.0 - exp(-c);                        // filmic shoulder: bright cores go to white, colours stay in the skirts
   c = pow(c, vec3f(1.0 / 2.2));
@@ -92,9 +153,10 @@ export function initPost(gpu, quality) {
   });
   const add = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } };
   const down = mk(DOWN, HDR), up = mk(UP, HDR, add);
-  const fin = mk(FINAL.replace('SCENE', 'textureSampleLevel(src, smp, i.uv, 0.0).rgb'), format), finUp = mk(SHARP + FINAL.replace('SCENE', 'scene(i.uv)'), format);
+  const fin = mk(FINAL.replace('SCENE', 'textureSampleLevel(src, smp, uvl, 0.0).rgb'), format), finUp = mk(SHARP + FINAL.replace('SCENE', 'scene(uvl)'), format);
   let upscale = false, finUpBind;
   const prm = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), prmData = new Float32Array(4);
+  const lensBuf = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), lensData = new Float32Array(8);
   let scene, sceneView, mips = [], downBind = [], upBind = [], finBind, attach;
   const MIPS = quality.bloomMips;
 
@@ -113,8 +175,8 @@ export function initPost(gpu, quality) {
     const bg = (p, view) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: view }, { binding: 1, resource: smp }] });
     for (let i = 0; i < MIPS; i++) downBind.push(bg(down, i ? mips[i - 1].view : sceneView));
     for (let i = MIPS - 1; i > 0; i--) upBind.push(bg(up, mips[i].view));
-    finBind = device.createBindGroup({ layout: fin.getBindGroupLayout(0), entries: [{ binding: 0, resource: sceneView }, { binding: 1, resource: smp }, { binding: 2, resource: mips[0].view }, { binding: 3, resource: { buffer: prm } }] });
-    finUpBind = device.createBindGroup({ layout: finUp.getBindGroupLayout(0), entries: [{ binding: 0, resource: sceneView }, { binding: 1, resource: smp }, { binding: 2, resource: mips[0].view }, { binding: 3, resource: { buffer: prm } }] });
+    finBind = device.createBindGroup({ layout: fin.getBindGroupLayout(0), entries: [{ binding: 0, resource: sceneView }, { binding: 1, resource: smp }, { binding: 2, resource: mips[0].view }, { binding: 3, resource: { buffer: prm } }, { binding: 4, resource: { buffer: lensBuf } }] });
+    finUpBind = device.createBindGroup({ layout: finUp.getBindGroupLayout(0), entries: [{ binding: 0, resource: sceneView }, { binding: 1, resource: smp }, { binding: 2, resource: mips[0].view }, { binding: 3, resource: { buffer: prm } }, { binding: 4, resource: { buffer: lensBuf } }] });
     // render pass descriptors are built once and reused every frame
     attach = {
       scene: { colorAttachments: [{ view: sceneView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] },
@@ -134,9 +196,12 @@ export function initPost(gpu, quality) {
       for (let i = MIPS - 1, k = 0; i > 0; i--, k++) tri(enc, attach.up[i - 1], up, upBind[k]);
     }
     prmData[0] = bloom ? strength : 0; prmData[1] = time; queue.writeBuffer(prm, 0, prmData);
+    queue.writeBuffer(lensBuf, 0, lensData);
     attach.fin.colorAttachments[0].view = target;
     attach.fin.timestampWrites = timestampWrites;
     tri(enc, attach.fin, upscale ? finUp : fin, upscale ? finUpBind : finBind);
   }
-  return { resize, run, sceneAttach: () => attach.scene, sceneMore: () => attach.more };
+  // lens: [centre x, centre y, shadow radius, amount] of the nearest black hole, from holes.js; radius 0 means none
+  const setLens = (l) => lensData.set(l);
+  return { resize, run, setLens, sceneAttach: () => attach.scene, sceneMore: () => attach.more };
 }

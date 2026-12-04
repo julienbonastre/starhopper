@@ -697,7 +697,7 @@ async function main() {
     if (web) web.update(state.skip.web ? 0 : sm(2.5e6, 1.2e7, gn.id >= 0 ? gn.dist : 1e9));
     deep.update((1 / Math.tan(cam.fov / 2)) * (H / pxScale) * 0.5);
     exoFade += ((show.exo ? 1 : 0) - exoFade) * (1 - Math.exp(-dt * 5));
-    markers.update(exoFade); holes.update();
+    markers.update(exoFade); holes.update(W, H);
     // the planets of the system the camera is in: placed for the clock's date, with their rows, labels and any
     // target or fly-to that is on one of them carried along
     // close to one of them (within 300 of its radii), the camera is carried round with it, as it is by the Sun's planets
@@ -813,6 +813,7 @@ async function main() {
     }
     R.pass.end();
     const tb = timed && !sk.bloom;
+    post.setLens(holes.lens || [0, 0, 0, 0, 0, 0, 0, 0]);
     post.run(enc, gpu.offscreen ? offView : gpu.ctx.getCurrentTexture().createView(), time, 0.13, timed ? tm.slot(T_FINAL) : undefined, tb ? tm.open(T_BLOOM) : undefined, tb ? tm.close(T_BLOOM) : undefined, !sk.bloom);
     if (timed) tm.finish(enc);
     queue.submit([enc.finish()]);
@@ -890,6 +891,6 @@ async function main() {
     const over = pacer.lateOver * 1000;
     return { frameMs: stat(b.frame), gpuMs: stat(b.gpu), late: b.frame.filter((x) => x > over).length, rate: [+(1 / pacer.period).toFixed(1), +(1 / pacer.native).toFixed(1)], gpuOver: b.gpu.filter((x) => x > 8.3).length, legs, size: [W, H], scale: resScale, level: LEVEL, mem: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
   };
-  window.SH = { audioLevel: level, audioTest: renderTest, audioStats, flyPose, deep, bodies, pick, target, labels, bench: runBench, setVol: (k) => { volPin = k; resize(); }, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], out: [OW, OH], scale: resScale, mag: pacer.mag, vol: [VW, VH, volK], rate: [+(1 / pacer.period).toFixed(1), +(1 / pacer.native).toFixed(1)], verts: { ...vertCount() }, passes: tm ? Object.fromEntries(tm.names.map((n, i) => [n, +tm.ms[i].toFixed(3)]).filter((e) => e[1] > 0)) : null }), pacer, frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, qso, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
+  window.SH = { get holes() { return holes; }, audioLevel: level, audioTest: renderTest, audioStats, flyPose, deep, bodies, pick, target, labels, bench: runBench, setVol: (k) => { volPin = k; resize(); }, perf: () => ({ fps: +fps.toFixed(1), gpuMs: +gpuMs.toFixed(2), cpuMs: +cpuMs.toFixed(2), size: [W, H], out: [OW, OH], scale: resScale, mag: pacer.mag, vol: [VW, VH, volK], rate: [+(1 / pacer.period).toFixed(1), +(1 / pacer.native).toFixed(1)], verts: { ...vertCount() }, passes: tm ? Object.fromEntries(tm.names.map((n, i) => [n, +tm.ms[i].toFixed(3)]).filter((e) => e[1] > 0)) : null }), pacer, frames: () => state.frames, dbg: () => ({ exposure, pointGain, procFade, W, H, pxScale }), settle: () => { state.snap = 1; }, gal, galPts, qso, POSES, setPose, show, cam, flight, stars, state, flyTo, lookQuat, basis, ready: true, capture, setExposure: (e) => { exposureBase = exposure = e; } };
 }
 main().catch((e) => { console.error(e); body.className = 'l e'; $('s').textContent = (e.cause ? '' : 'Failed to start: ') + e.message; });
