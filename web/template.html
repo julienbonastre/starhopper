@@ -145,6 +145,10 @@ body.fly #info.on { display: block; }
 body.fly #arr.on { display: block; }
 #arr i { position: absolute; left: -11px; top: -9px; border-left: 20px solid var(--acc); border-top: 9px solid transparent; border-bottom: 9px solid transparent; filter: drop-shadow(0 0 4px #000); }
 #arr.at i { left: -17px; top: -17px; width: 34px; height: 34px; border: 0; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--acc), 0 0 6px #000; opacity: .8; }
+#kc { margin-top: 8px; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+#kc::-webkit-scrollbar { display: none; }
+#kc button { flex: none; appearance: none; font: inherit; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--fg); background: none; border: 1px solid var(--line); border-radius: 999px; min-height: 32px; padding: 0 14px; cursor: pointer; white-space: nowrap; }
+#kc button[aria-pressed="true"] { color: #000; background: var(--fg); border-color: var(--fg); }
 #sug { margin-top: 6px; text-align: left; }
 #sug div { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 16px; border-radius: 10px; cursor: pointer; }
 #sug div:hover, #sug div.sel { background: #ffffff14; }
@@ -153,8 +157,9 @@ body.fly #arr.on { display: block; }
 /* compact search: on a short view (a phone in landscape, more so with the keyboard up) only the box and its list show, filling the visible height */
 body.srch #veil { inset: auto; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100%); align-items: start; }
 body.srch #card { max-height: 100%; width: min(520px, calc(100vw - 24px)); padding: 6px 0 0; display: flex; flex-direction: column; }
-body.srch #card > :not(#fw):not(#sug) { display: none; }
+body.srch #card > :not(#fw):not(#kc):not(#sug) { display: none; }
 body.srch #fw { margin-top: 0; flex: none; }
+body.srch #kc { flex: none; margin-top: 4px; }
 body.srch #sug { flex: 1; min-height: 0; overflow-y: auto; margin-top: 4px; -webkit-overflow-scrolling: touch; }
 body.srch #sug div { min-height: 44px; box-sizing: border-box; }
 body.srch #x { display: none; }
@@ -205,6 +210,7 @@ body.fly #tb.on { display: flex; }
 </div></details>
 <div id="tk">Drag the sky to look around &middot; Right edge: push up to fly forward, pull down to back away &middot; Hold button: keep that speed<br>Bottom-left ring: slide sideways, up or down &middot; Two fingers: spread or pinch to fly, twist to roll<br>Tap: target, then Fly there &middot; Double tap: fly there at once &middot; Long press: go-to menu</div>
 <div id="fw"><input id="find" type="search" enterkeyhint="search" placeholder="Find a star, planet, nebula or galaxy: Vega, Saturn, M 42, Andromeda ..." autocomplete="off" autocapitalize="off" spellcheck="false"><button id="fx" type="button" aria-label="Clear search" hidden>&times;</button></div>
+<div id="kc" role="group" aria-label="Browse by type"></div>
 <div id="sug"></div>
 <div id="tg"><button data-k="lines">Constellations</button><button data-k="names">Names</button><button data-k="proc" class="on">Procedural fill</button><button data-k="exo">Exoplanet hosts</button><button data-k="trails" class="on">Speed streaks</button><button data-k="capture">Capture mouse</button><button data-k="sound" class="on">Sound</button><label id="vol">Volume<input id="volr" type="range" min="0" max="100" value="50"></label><label id="eng">Engine<input id="engr" type="range" min="0" max="100" value="60"></label></div>
 <div id="vp"></div>
