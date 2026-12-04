@@ -243,6 +243,30 @@ fn bulgeRay(ro: vec3f, rd: vec3f, p: GalP) -> BulRay {
   return BulRay(aa, mid, m2, sqrt(aa / m2), p.fb * p.rb / (9.8696 * p.qz * 2.0 * m2));
 }
 fn bulgeAt(B: BulRay, t: f32) -> f32 { let u = t + B.mid; return u / (B.aa * u * u + B.m2) + atan(u * B.k) / (B.m2 * B.k); }
+// An elliptical's light. A single Plummer sphere has a flat centre a sixth of the radius wide, and its middle is so
+// bright that the tone map clips it to a white disc with a hard edge. A real elliptical keeps rising toward the middle.
+// Here three Plummer-like terms of different widths (weights sum to 1, so the galaxy's total light is as before) add up
+// to a profile that climbs steadily, from a broad body (0.3 R) to a small bright nucleus (0.012 R); a fourth slot is spare. Each term keeps
+// the closed forms the single one had: density (1 + s2/a2)^-2 projects to (1 + rr/a2)^-1.5, and a ray's column through
+// it is bulgeAt's, so the volume pass sums an elliptical exactly, with no marching to alias the nucleus.
+const ELA = vec4f(0.012, 0.04, 0.3, 0.3);
+const ELW = vec4f(0.0016, 0.0020, 0.9964, 0.0);
+// density at squared radius s2 (the flattening q z is applied by the caller, as for the single sphere)
+fn ellSph(s2: f32) -> f32 { let a2 = ELA * ELA; let t = 1.0 / (1.0 + s2 / a2); return dot(ELW / (9.8696 * a2 * ELA) * t * t, vec4f(1.0)); }
+// surface brightness at squared projected radius rr (before the apparent axis ratio)
+fn ellPrj(rr: f32) -> f32 { let a2 = ELA * ELA; let t = 1.0 / (1.0 + rr / a2); return dot(ELW / (6.2831853 * a2) * t * sqrt(t), vec4f(1.0)); }
+// the column of an elliptical along a ray (in galaxy units) between t0 and t1
+fn ellRay(ro: vec3f, rd: vec3f, p: GalP, t0: f32, t1: f32) -> f32 {
+  let O = vec3f(ro.xy, ro.z / p.qz); let D = vec3f(rd.xy, rd.z / p.qz);
+  let aa = dot(D, D); let mid = dot(O, D) / aa; let d = max(dot(O, O) - mid * mid * aa, 0.0);
+  var sum = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let a = ELA[i]; let m2 = a * a + d; let B = BulRay(aa, mid, m2, sqrt(aa / m2), 0.0);
+    sum += ELW[i] * a / m2 * (bulgeAt(B, t1) - bulgeAt(B, t0));
+  }
+  // (the sphere the sum is cut to has a rim; fading by the closest pass keeps it from showing, as the density's own cut does)
+  return sum * p.fb / (19.7392 * p.qz) * (1.0 - smoothstep(0.9, 1.7, sqrt(d)));
+}
 // detail 0 skips the noise (used by the impostor's bulge-only path and by low settings).
 // qn: where the noise is looked up (the volume march keeps it on unjittered shells, so cloud detail finer than a
 // step survives; everything smooth uses the jittered q)
@@ -251,8 +275,8 @@ fn bulgeAt(B: BulRay, t: f32) -> f32 { let u = t + B.mid; return u / (B.aa * u *
 fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32, wide: f32) -> vec4f {
   let r2 = dot(q.xy, q.xy); let r = sqrt(r2);
   let s2 = r2 + q.z * q.z / (p.qz * p.qz);
-  let bul = p.fb / (9.8696 * p.qz * p.rb * p.rb * p.rb) * pow(1.0 + s2 / (p.rb * p.rb), -2.0) * (1.0 - smoothstep(1.0, 1.7, sqrt(s2)));
-  if (p.fb >= 0.999) { return vec4f(OLD * bul, 0.0); }
+  var bul = p.fb / (9.8696 * p.qz * p.rb * p.rb * p.rb) * pow(1.0 + s2 / (p.rb * p.rb), -2.0) * (1.0 - smoothstep(1.0, 1.7, sqrt(s2)));
+  if (p.fb >= 0.999) { bul = p.fb / p.qz * ellSph(s2) * (1.0 - smoothstep(1.0, 1.7, sqrt(s2))); return vec4f(OLD * bul, 0.0); }
   let az = abs(q.z);
   let ex = (1.0 - p.fb) / (12.566 * p.h * p.h) * exp(-r / p.h);
   let rad = ex * (1.0 - smoothstep(0.75, 1.65, r));
@@ -795,6 +819,7 @@ struct VO {
     let qa = sqrt(max(1.0 - sinI * sinI * (1.0 - P.qz * P.qz), 0.01));     // apparent axis ratio of the spheroid
     let rr = across2 + along * along / (qa * qa);
     var em = OLD * P.fb / (6.2831853 * qa * P.rb * P.rb) * pow(1.0 + rr / (P.rb * P.rb), -1.5) * (1.0 - smoothstep(1.0, 1.7, sqrt(rr)));
+    if (P.fb >= 0.999) { em = OLD * P.fb / qa * ellPrj(rr) * (1.0 - smoothstep(1.0, 1.7, sqrt(rr))); }
     if (P.fb < 0.999) {
       // face-on basis in the disc plane
       let ax = normalize(cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.x) > 0.7)));
@@ -883,6 +908,12 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     let P = galParams(v.id.x, v.flat, v.id.y);
     let ro = vec3f(dot(oc, v.ax), dot(oc, v.ay), dot(oc, v.n));
     let rd = vec3f(dot(d, v.ax), dot(d, v.ay), dot(d, v.n));
+    // an elliptical is summed in closed form (see ellRay)
+    if (P.fb >= 0.999) {
+      sum += OLD * (ellRay(ro, rd, P, t0, t1) * v.lum * omega * v.weight);
+      if (v.id.z == 1u) { wall = 0.0; }
+      continue;
+    }
     // discs: only the slab around the mid-plane (and the central bulge) holds anything worth sampling. What the
     // spheroid has outside it is summed without sampling (see bulgeRay): before the slab, behind it, or all the way
     // where the ray misses it. (outK: only for a camera that is itself outside the slab or the galaxy. From within,
