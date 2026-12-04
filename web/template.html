@@ -147,6 +147,7 @@ body.fly #arr.on { display: block; }
 #arr.at i { left: -17px; top: -17px; width: 34px; height: 34px; border: 0; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--acc), 0 0 6px #000; opacity: .8; }
 #kc { margin-top: 8px; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 #kc::-webkit-scrollbar { display: none; }
+@media (hover: hover) and (pointer: fine) { #kc { flex-wrap: wrap; justify-content: center; overflow-x: visible; } }
 #kc button { flex: none; appearance: none; font: inherit; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--fg); background: none; border: 1px solid var(--line); border-radius: 999px; min-height: 32px; padding: 0 14px; cursor: pointer; white-space: nowrap; }
 #kc button[aria-pressed="true"] { color: #000; background: var(--fg); border-color: var(--fg); }
 #sug { margin-top: 6px; text-align: left; }
