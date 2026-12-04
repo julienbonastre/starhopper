@@ -11,7 +11,7 @@ test('close look: display radius, discs and companion colours', () => {
   assert.ok(diam(h(30, 600, 'gaia')) > diam(h(7, 600, 'gaia')));
   assert.equal(discStrength(h(10, 600, 'gaia')), 0);
   assert.equal(discStrength(h(21, 2220, 'known')), 1);
-  assert.ok(discStrength(h(4e6, 8178, 'known')) < 0.35);
+  assert.ok(discStrength(h(4e6, 8178, 'known')) < 1.5);
   assert.equal(companionLook(h(4e6, 8178, 'known', 'No companion star; stars such as S2 orbit it')), null);
   const [r, , b] = companionLook(h(21, 2220, 'known', 'HDE 226868, a blue supergiant (O9.7 Iab)')).rgb; assert.ok(b > r);
   const [r2, , b2] = companionLook(h(9, 2390, 'known', 'A K giant (K3 III)')).rgb; assert.ok(r2 > b2);

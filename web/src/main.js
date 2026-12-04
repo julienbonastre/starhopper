@@ -810,7 +810,7 @@ async function main() {
     }
     R.pass.end();
     const tb = timed && !sk.bloom;
-    post.setLens(holes.lens || [0, 0, 0, 0]);
+    post.setLens(holes.lens || [0, 0, 0, 0, 0, 0, 0, 0]);
     post.run(enc, gpu.offscreen ? offView : gpu.ctx.getCurrentTexture().createView(), time, 0.13, timed ? tm.slot(T_FINAL) : undefined, tb ? tm.open(T_BLOOM) : undefined, tb ? tm.close(T_BLOOM) : undefined, !sk.bloom);
     if (timed) tm.finish(enc);
     queue.submit([enc.finish()]);

@@ -30,8 +30,8 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   return vec4f(vec3f(0.62, 0.58, 0.9) * ring * 0.55, max(ring * 0.55, disc));
 }`;
 
-// Companion star and accretion disc: a quad each, in the scene, so the final pass lenses them with everything else.
-// Instance: a = (camera-relative position, strength), b = (colour, size in pixels), c = (kind 0 star / 1 disc, shadow radius in pixels, disc angle, unused)
+// Companion star: a quad in the scene, so the final pass lenses it with everything else.
+// Instance: a = (camera-relative position, strength), b = (colour, size in pixels), c = (unused)
 const SPRITE = /*wgsl*/`
 ${GLOBALS}
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) a: vec4f, @location(2) b: vec4f, @location(3) c: vec4f }
@@ -40,37 +40,20 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
   let k = project(a.xyz);
   if (k.z > 1.0 || a.w <= 0.0) { o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
-  let S = select(b.w, c.y * 4.6, c.x > 0.5);
+  let S = b.w;
   o.pos = vec4f(k.xy + corner * S * 2.0 / G.viewport, 0.5, 1.0);
   o.uv = corner; o.a = a; o.b = b; o.c = c;
   return o;
 }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   let r = length(i.uv);
-  if (i.c.x < 0.5) {
+  {
     // star: a hard core and a soft glare, both gone before the quad's edge
     let px = r * i.b.w;
     let s0 = i.b.w * 0.045;
     let v = (exp(-px * px / (2.0 * s0 * s0)) * 7.0 + 0.45 / (1.0 + px * px / (9.0 * s0 * s0))) * (1.0 - smoothstep(0.35, 1.0, r)) * i.a.w;
     return vec4f(i.b.rgb * v, 0.0);
   }
-  // disc: seen nearly edge on (an ellipse 0.24 as tall), in units of the shadow radius; hot and white-blue inside, orange outside,
-  // brighter on the side that turns towards us
-  let S = i.c.y * 4.6;
-  let ca = cos(i.c.z);
-  let sa = sin(i.c.z);
-  let x = i.uv.x * S;
-  let y = i.uv.y * S;
-  let xr = x * ca + y * sa;
-  let yr = (-x * sa + y * ca) / 0.24;
-  let rho = length(vec2f(xr, yr)) / i.c.y;
-  let edge = smoothstep(1.0, 1.3, rho) * (1.0 - smoothstep(3.2, 4.4, rho));
-  let t = clamp((rho - 1.1) / 2.9, 0.0, 1.0);
-  var col = mix(vec3f(0.8, 1.0, 1.7) * 3.0, vec3f(1.0, 0.38, 0.07), pow(t, 0.45));
-  if (i.c.w > 0.5) { col = vec3f(1.0, 0.4, 0.1) * 2.0; }
-  let dop = 1.0 + 0.6 * xr / max(rho * i.c.y, 1.0);
-  let v = edge * pow(max(rho, 1.0), -2.2) * dop * i.a.w * 1.1;
-  return vec4f(col * v, 0.0);
 }`;
 
 export function initHoles(gpu, globalsBuf, holes) {
@@ -88,7 +71,7 @@ export function initHoles(gpu, globalsBuf, holes) {
   });
   const bind = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: globalsBuf } }] });
   const out = new Float32Array(Math.max(1, N) * 4), buf = device.createBuffer({ size: out.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-  // the sprites: one companion and one disc, for the nearest hole
+  // the companion sprite, for the nearest hole
   const spriteModule = device.createShaderModule({ code: SPRITE });
   const add = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } };
   const spritePipe = device.createRenderPipeline({
@@ -99,7 +82,7 @@ export function initHoles(gpu, globalsBuf, holes) {
   });
   const sprites = new Float32Array(24), spriteBuf = device.createBuffer({ size: sprites.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   // the lens for the final pass: screen centre (0..1), shadow radius (fractions of the screen height), amount
-  const lens = new Float32Array(4);
+  const lens = new Float32Array(8);
   let spritesOn = false;
   function update(W = 1600, H = 1000) {
     const px = cam.p[0], py = cam.p[1], pz = cam.p[2];
@@ -111,7 +94,7 @@ export function initHoles(gpu, globalsBuf, holes) {
       out[o + 3] = Math.max(0, Math.min(1, (5.3 - Math.log10(Math.max(d, 1))) / 0.6));
       if (d < nd) { nd = d; near = i; }
     }
-    lens[2] = 0; lens[3] = 0; spritesOn = false;
+    lens.fill(0); spritesOn = false;
     if (near >= 0) {
       // the nearest one, in double precision: where it is on the screen and how big its shadow is drawn (1/distance)
       const h = holes[near], x = out[near * 4], y = out[near * 4 + 1], z = out[near * 4 + 2];
@@ -129,7 +112,8 @@ export function initHoles(gpu, globalsBuf, holes) {
           const a = near * 2.399, b = 1.1 + 0.37 * near, ox = Math.cos(a) * Math.sin(b), oy = Math.sin(a) * Math.sin(b), oz = Math.cos(b), m = 5 * Rd;
           sprites.set([x + ox * m, y + oy * m, z + oz * m, co.gain * amt, ...co.rgb, 44 * co.size * k, 0, 0, 0, 0], 0);
         }
-        if (s > 0) sprites.set([x, y, z, s * amt, 1, 1, 1, 0, 1, rpx, ((near * 1.7) % 1 - 0.5) * 0.5, s < 0.5 ? 1 : 0], 12);
+        // the disc is drawn in the final pass (post.js), in the hole's screen frame: strength, tilt angle on screen, faint (Sgr A*)
+        if (s > 0) { lens[4] = s; lens[5] = ((near * 1.7) % 1 - 0.5) * 0.5; lens[6] = s > 1 && s < 1.5 ? 1 : 0; }
         queue.writeBuffer(spriteBuf, 0, sprites); spritesOn = true;
       }
     }
@@ -138,7 +122,7 @@ export function initHoles(gpu, globalsBuf, holes) {
   function draw(pass) {
     if (!N) return;
     pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.setVertexBuffer(0, buf); pass.draw(4, N);
-    if (spritesOn) { pass.setPipeline(spritePipe); pass.setBindGroup(0, bind); pass.setVertexBuffer(0, spriteBuf); pass.draw(4, 2); }
+    if (spritesOn) { pass.setPipeline(spritePipe); pass.setBindGroup(0, bind); pass.setVertexBuffer(0, spriteBuf); pass.draw(4, 1); }
   }
   return { update, draw, count: N, lens, list: holes };
 }

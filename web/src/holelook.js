@@ -18,7 +18,7 @@ export function shadowRadius(h) {
 // the Gaia holes are dormant and have none
 export function discStrength(h) {
   if (h[12] !== 'known') return 0;
-  return h[11] > 5000 ? 0.3 : 1;
+  return h[11] > 5000 ? 1.3 : 1;
 }
 
 // the companion's light, as a linear colour, a size factor and a gain, from the words of its description; null if none
