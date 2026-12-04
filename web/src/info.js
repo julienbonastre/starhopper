@@ -21,7 +21,7 @@ const BODY = {
   Neptune: ['Ice giant', 3.86, 16.11, '165 years', '16 known', 'The farthest planet, found in 1846 from its pull on Uranus before anyone had seen it. Its winds are the fastest known.'],
   Moon: ['Moon of the Earth', 0.2727, 655.7, '27.3 days around the Earth', '', 'It always keeps the same face to the Earth. Twelve people walked on it between 1969 and 1972.'],
 };
-const KIND = ['Star', 'Galaxy', '', 'Nebula or star cluster'];
+const KIND = ['Star', 'Galaxy', '', 'Nebula or star cluster', '', 'Black hole'];
 // one planet in a few words: what size of world, how big, how long its year, how far from its star, when found
 const sizeClass = (r) => (r < 1.6 ? 'rocky size' : r < 4 ? 'between Earth and Neptune' : r < 8 ? 'Neptune size' : 'giant');
 export function planetLine(p, methods) {
@@ -51,6 +51,20 @@ export function facts(row, camDist, earthDist, planets, methods, one) {
     if (ecc !== null && ecc >= 0.1) out.push(['Orbit', 'stretched (eccentricity ' + ecc + '); drawn here as a circle']);
     out.push(['Found', year + (methods && methods[m] ? ', by ' + methods[m].toLowerCase() : '')]);
     return { facts: out, line: 'An illustration. The size, the year and the distance from the star are measured (the archive estimates a size from a mass where only one is known). Its place on the orbit today, the tilt of the orbit, and its colour are not known: nobody has seen its surface.' };
+  }
+  if (kind === 5 && one) {
+    // one: the black hole's catalogue row (pipeline/blackholes.mjs): [name, x, y, z, mass, low, high, companion, found, ref, period, distance, group]
+    const [, , , , mass, lo, hi, comp, found, ref, per, , group] = one, gaia = group === 'gaia';
+    const m = (v) => (v >= 1e5 ? sig(v / 1e6) + ' million' : sig(v));
+    out.push(['What', gaia ? 'Black hole, dormant (no light of its own, no gas falling in)' : 'Black hole']);
+    out.push(['From here', dist(camDist)], ['From the Earth', dist(earthDist)]);
+    out.push(['Mass', m(mass) + ' × the Sun' + (lo !== hi ? ' (' + m(lo) + ' to ' + m(hi) + ')' : '')]);
+    out.push(['Across its horizon', dist(mass * 5.906 / KM) + ' (the point of no return)']);
+    out.push(['Companion', comp]);
+    if (per !== null) out.push(['Orbit', per < 2 ? sig(per * 24) + ' hours' : per < 1000 ? sig(per) + ' days' : sig(per / 365.25) + ' years']);
+    out.push(['How it was found', found]);
+    out.push(['Source', ref]);
+    return { facts: out, line: 'A black hole gives off no light, so this mark shows only where it is: nothing is drawn of the hole itself, and the ring is not its size. ' + (gaia ? 'Its place, mass and companion are from the Gaia archive; the distance is one over the parallax, and may be off by a tenth or so.' : 'Its mass and distance are from the papers named under Source.') };
   }
   out.push(['What', b ? b[0] : /planets?$/.test(name) ? 'Star with known planets' : KIND[kind]]);
   out.push(['From here', dist(camDist)]);

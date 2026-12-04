@@ -29,6 +29,7 @@ export const KIND = {
   body: { font: '500 12px', colour: [1.0, 0.92, 0.78], dx: 0, dy: 15, upper: false, spacing: '0.02em', centre: true },
   deep: { font: '500 11.5px', colour: [0.86, 0.80, 1.0], dx: 10, dy: -9, upper: false, spacing: '0.03em' },
   target: { font: '600 12px', colour: [0.62, 0.86, 1.0], dx: 0, dy: 15, upper: false, spacing: '0.04em', centre: true },
+  hole: { font: '500 11.5px', colour: [0.78, 0.74, 0.96], dx: 12, dy: -10, upper: false, spacing: '0.03em' },
   galaxy: { font: '500 11.5px', colour: [0.98, 0.84, 0.88], dx: 0, dy: 16, upper: false, spacing: '0.03em', centre: true },
 };
 
