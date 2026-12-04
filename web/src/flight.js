@@ -11,6 +11,7 @@ export const flight = {
   context: 1,                  // distance to the nearest thing, pc (set by main each frame)
   goto: null,                  // active fly-to
   locked: false,
+  shift: false,                // Shift is held (set each frame): main lifts the slowing for single stars, as the touch overdrive does
   veil: false,                 // the main menu is up (set by main each frame): held keys steer nothing behind it
   tapX: 0, tapY: 0,            // where the last touch tap landed (CSS pixels)
   menu: false,                 // a touch-and-hold menu is open: the finger that opened it does not steer
@@ -198,7 +199,8 @@ export function updateFlight(dt) {
     if (go.t >= 1) { cancelGoto(); return true; }
     return;
   }
-  const boost = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 10 : 1) * (keys.has('ControlLeft') || keys.has('ControlRight') ? 0.1 : 1);
+  flight.shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const boost = (flight.shift ? 10 : 1) * (keys.has('ControlLeft') || keys.has('ControlRight') ? 0.1 : 1);
   const target = flight.context * 0.6 * Math.pow(10, flight.throttle) * boost;
   const n = Math.max(1, Math.hypot(mx, my, Math.sign(mz))), k = 1 - Math.exp(-dt * 5);
   for (let a = 0; a < 3; a++) {
