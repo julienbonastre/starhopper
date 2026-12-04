@@ -540,7 +540,7 @@ async function main() {
     // Black holes: a mark each (holes.js), a label under the Names toggle, and a search row (the names and their aliases).
     // A fly-to stops 200 AU out (the galactic centre: 0.02 pc), where the marked place is the whole view.
     holes = initHoles(gpu, globalsBuf, bh.holes);
-    for (const h of bh.holes) {
+    for (const h of [...bh.holes].sort((a, b) => (a[12] === 'gaia') - (b[12] === 'gaia'))) {   // the well-known first, as a search for "black hole" lists them
       labels.add(h[0], 'hole', h[1], h[2], h[3], NaN, 3e5, 0, 0);
       for (const row of holeRows(h)) { index.push(row); holeOf.set(row, h); }
     }
