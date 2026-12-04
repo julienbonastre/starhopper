@@ -106,6 +106,7 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
         var ta = t0; var dt = (t1 - t0) / N;
         var pv = vec4f(0.0); var pw = 0.0;      // the gas recipe's fields at the sample before (see there)
         let away = smoothstep(1.1, 2.0, length(c));   // 0 with the camera inside the ball, 1 from two radii out
+        let near = 1.0 - smoothstep(0.15, 0.6, length(c));   // M42: 1 with the camera within about a parsec of the core, 0 from half a radius (3 pc) out
         if (kind == 11.0) {
           // the sheet is thin (a few tenths of a radius): march only the slab it occupies (beyond 0.6 radii off the
           // plane its weight is under 1e-3 of the peak) at a step no longer than three quarters of its width
@@ -159,11 +160,12 @@ const YOUNGSTAR = vec3f(0.72, 0.82, 1.0);
             if (orion) {
               // M42 is a blister on the near face of its cloud, open toward the Sun. The cloud's dust is thinned in a
               // cone that widens from the core toward the Sun, so that from the Sun's side the core is seen: the
-              // cloud used to close over it, which left a wreath of red round a dark middle. This is for the view
-              // from outside only (it fades out as the camera comes within two radii): the view from inside was
-              // composed with the dust in place and is left as it was.
+              // cloud used to close over it, which left a wreath of red round a dark middle. The cone applies from
+              // anywhere beyond about half a radius of the core (it used to fade out inside two radii, which left
+              // the core dark from 5 pc): the view from within a parsec of the core was composed with the dust in
+              // place and is left as it was.
               o = vec3f(dot(q, ${v3(OX)}) - 0.02, dot(q, ${v3(OY)}), dot(q, ${v3(OZ)}));
-              clear = 1.0 - 0.9 * away * smoothstep(-0.12, 0.15, o.z) * (1.0 - smoothstep(0.55, 1.0, length(o.xy) / (0.2 + 0.5 * max(o.z, 0.0))));
+              clear = 1.0 - 0.9 * (1.0 - near) * smoothstep(-0.12, 0.15, o.z) * (1.0 - smoothstep(0.55, 1.0, length(o.xy) / (0.2 + 0.5 * max(o.z, 0.0))));
             }
             // The cloud's edge, its front and the filaments are all thinner than a step of the march. A ray that
             // sampled them at points either hit one (several times too bright) or missed it, and the per-pixel offset
