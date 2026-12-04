@@ -74,7 +74,9 @@ const FINAL = FS_TRI + /*wgsl*/`
 @group(0) @binding(2) var bloom: texture_2d<f32>;
 @group(0) @binding(3) var<uniform> P: vec4f;   // bloom strength, time, unused, unused
 @group(0) @binding(4) var<uniform> LD: array<vec4f, 2>;   // black hole lens: screen centre (0..1), shadow radius (fractions of the height), amount; radius 0 = no lens
-fn discLight(rho: f32, ang: f32, faint: f32) -> vec3f {
+fn discLight(rho0: f32, ang: f32, faint: f32) -> vec3f {
+  // the quiet one (Sgr A*) is a smaller disc: the same profile squeezed to 3/4 of the width
+  let rho = select(rho0, 1.5 + (rho0 - 1.5) * 1.35, faint > 0.5);
   // one point of a thin disc of gas in orbit: radius rho in shadow radii, azimuth ang in the disc's own plane.
   // Hot and white-blue at the inner edge, orange outside; streaked along the orbit; the side coming towards us is 3 times brighter.
   let f = pow(1.5 / max(rho, 0.5), 3.4) * smoothstep(1.3, 1.75, rho) * (1.0 - smoothstep(3.6, 5.8, rho));
@@ -120,9 +122,10 @@ fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.y
       let r = length(vec2f(x, y));
       let phi = atan2(y, x);
       let rho = length(vec2f(x, y / 0.28));
-      let near = smoothstep(0.12, -0.12, y);
+      let nw = select(0.12, 0.3, D.z > 0.5);   // the quiet disc's front edge over the shadow is soft
+      let near = smoothstep(nw, -nw, y);
       let direct = near + (1.0 - near) * smoothstep(1.2, 2.6, r);
-      var d = discLight(rho, atan2(y / 0.28, x), D.z) * direct;
+      var d = discLight(rho, atan2(y / 0.28, x), D.z) * direct * select(1.0, smoothstep(1.0, 1.25, r), D.z > 0.5);   // the quiet disc leaves the shadow dark
       let up = clamp(y / max(r, 1e-4), -1.0, 1.0);
       let rhoT = 1.5 + (r - 1.05) / 0.8 * 4.0;
       let top = smoothstep(1.0, 1.08, r) * (1.0 - smoothstep(1.5, 2.0, r)) * (0.22 + 0.78 * pow(max(up, 0.0), 1.1));

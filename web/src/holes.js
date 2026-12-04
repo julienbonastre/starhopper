@@ -113,7 +113,7 @@ export function initHoles(gpu, globalsBuf, holes) {
           sprites.set([x + ox * m, y + oy * m, z + oz * m, co.gain * amt, ...co.rgb, 44 * co.size * k, 0, 0, 0, 0], 0);
         }
         // the disc is drawn in the final pass (post.js), in the hole's screen frame: strength, tilt angle on screen, faint (Sgr A*)
-        if (s > 0) { lens[4] = s; lens[5] = ((near * 1.7) % 1 - 0.5) * 0.5; lens[6] = s > 1 && s < 1.5 ? 1 : 0; }
+        if (s > 0) { lens[4] = s; lens[5] = ((near * 1.7) % 1 - 0.5) * 0.5; lens[6] = s < 0.5 ? 1 : 0; }
         queue.writeBuffer(spriteBuf, 0, sprites); spritesOn = true;
       }
     }
