@@ -975,7 +975,10 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     // the whole sky it reads as a brown cast on black. Out of the band it is drained of colour; the band keeps its own.
     acc = mix(acc, vec3f(dot(acc, vec3f(0.3, 0.6, 0.1))), inW * smoothstep(0.12, 0.45, abs(rd.z)));
     if (outK > 0.0 && P.fb > 0.01 && P.fb < 0.999) { acc += OLD * (B.c * (front + tr * (bulgeAt(B, tSph) - bulgeAt(B, t1)))); }
-    sum += acc * v.lum * omega * v.weight;
+    // Exposure: the camera (and the eye) adapts to how much brighter its surroundings are than at the Sun, so inside a
+    // bulge the glow stays a glow. Exactly 1 from the Sun's radius outward, falling smoothly toward the centre.
+    let expo = select(1.0, mix(0.08, 1.0, pow(smoothstep(0.0, 0.55, length(ro)), 0.4)), within);
+    sum += acc * (v.lum * omega * v.weight * expo);
     if (v.id.z == 1u) { wall = select(tau / max(t1, 1e-6), 1.0 / max(te, 1e-6), te > 0.0); }
   }
   // alpha, for the far stars: one over the distance (in the host galaxy's radii) at which its dust reaches optical
