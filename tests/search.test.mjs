@@ -61,7 +61,7 @@ const krow = (name, kind, fame) => { const r = [name.toLowerCase(), name, ++at, 
 
 test('a kind typed in place of a name lists the well known of that kind', () => {
   const holes = JSON.parse(readFileSync(new URL('../data/black-holes.json', import.meta.url))).holes.sort((a, b) => (a[12] === 'gaia') - (b[12] === 'gaia'));
-  const index = [krow('Black Eye Galaxy', 1, 1), krow('Andromeda Galaxy', 1, 1), krow('PGC 12345', 1, 2), krow('Orion Nebula', 3, 1), krow('Pleiades', 3, 1), krow('NGC 1 nebula', 3, 2),
+  const index = [krow('Black Eye Galaxy', 1, 1), krow('Andromeda Galaxy', 1, 1), krow('PGC 12345', 1, 2), krow('Orion Nebula', 3, 1), krow('Pleiades', 6, 1), krow('NGC 1 nebula', 3, 2),
     krow('Earth', 2, 0), krow('Sirius', 0, 1), krow('Nebula Star', 0, 1), ...holes.flatMap(holeRows)];
   const bh = names(index, 'black hole', 7);
   assert.equal(new Set(bh).size, 7);
@@ -69,7 +69,7 @@ test('a kind typed in place of a name lists the well known of that kind', () => 
   assert.ok(bh.slice(4).every((n) => n.startsWith('Gaia BH')));
   const b = names(index, 'black', 7);
   assert.equal(b[0], 'Black Eye Galaxy'); assert.ok(['Sagittarius A*', 'Cygnus X-1', 'V404 Cygni', 'A0620-00'].includes(b[1])); assert.equal(b.length, 7);
-  assert.deepEqual(names(index, 'nebula', 7), ['Nebula Star', 'Orion Nebula', 'Pleiades', 'NGC 1 nebula']);   // a name that starts with it, then the kind, the well known first
+  assert.deepEqual(names(index, 'nebula', 7), ['Nebula Star', 'Orion Nebula', 'NGC 1 nebula']);   // a name that starts with it, then the kind, the well known first
   assert.deepEqual(names(index, 'galaxy', 7), ['Black Eye Galaxy', 'Andromeda Galaxy', 'PGC 12345']);
   assert.deepEqual(names(index, 'planets', 7), ['Earth']);
   assert.ok(!names(index, 'bla', 7).some((n) => /BH|Cygn|A0620|Sagitt/.test(n)));   // three letters are not yet a kind
@@ -101,4 +101,22 @@ test('text within a chip only returns that kind', () => {
 test('no chip leaves the results unchanged', () => {
   const index = chipIndex();
   for (const q of ['cyg', 'black holes', 'galaxy', 'sirius', '']) assert.deepEqual(rank(index, q, 7, null), rank(index, q, 7));
+});
+
+test('nebulae and star clusters are two kinds: "nebula" lists no cluster and "cluster" no nebula', () => {
+  const index = [krow('Orion Nebula', 3, 1), krow('Pleiades', 6, 1), krow('Hyades', 6, 1), krow('Helix Nebula', 3, 2), krow('M 13', 6, 1), krow('Sirius', 0, 1)];
+  for (const q of ['nebula', 'nebulae', 'nebulas']) assert.deepEqual(new Set(names(index, q, 7)), new Set(['Orion Nebula', 'Helix Nebula']), q);
+  for (const q of ['cluster', 'clusters', 'star cluster', 'star clusters']) assert.deepEqual(new Set(names(index, q, 7)), new Set(['Pleiades', 'Hyades', 'M 13']), q);
+  assert.deepEqual(names(index, 'M 13', 1), ['M 13']);   // a name still finds its own object
+  assert.deepEqual(listKind(index, 3).map((r) => r[1]).sort(), ['Helix Nebula', 'Orion Nebula']);
+  assert.deepEqual(listKind(index, 6).map((r) => r[1]).sort(), ['Hyades', 'M 13', 'Pleiades']);
+});
+
+test('the baked nebulae and clusters fall on the right side', async () => {
+  const { isCluster } = await import('../web/src/deep.js');
+  const deep = JSON.parse(readFileSync(new URL('../data/deep.json', import.meta.url))).objects;
+  const kind = (n) => { const o = deep.find((x) => x[0] === n); assert.ok(o, n); return isCluster(o) ? 'cluster' : 'nebula'; };
+  for (const n of ['Pleiades', 'Hyades', 'Beehive', 'M 35']) assert.equal(kind(n), 'cluster', n);
+  for (const n of ['Great Orion Nebula', 'Eagle Nebula', 'Lagoon Nebula', 'Ring Nebula', 'Crab Nebula', 'Cocoon Nebula', 'Carina Nebula']) assert.equal(kind(n), 'nebula', n);
+  assert.ok(deep.some((o) => isCluster(o)) && deep.some((o) => !isCluster(o)));
 });

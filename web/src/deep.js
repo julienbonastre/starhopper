@@ -298,6 +298,12 @@ export function glow(objs, lit = new Set(), patch = new Map()) {
   return { absmag, lum };
 }
 
+// Which search kind an entry is: a star cluster or a nebula, from the catalogue's type (0 open cluster, 1 globular
+// cluster: clusters; planetary, HII, emission, reflection, plain nebulae and supernova remnants: nebulae). Type 2,
+// "cluster with nebula", is both by the catalogue's own word, so it goes by what the object is best known as: a name
+// that says nebula, cloud or Sword (the Orion Nebula, the Cocoon, the Running Man, the Lower Sword) is a nebula, and
+// the rest (mostly unnamed NGC and IC entries) a cluster.
+export const isCluster = (o) => o[2] === 0 || o[2] === 1 || (o[2] === 2 && !/\b(nebula|cloud|sword)\b/i.test(o[0]));
 export async function initDeep(gpu, globalsBuf, base, noise) {
   const { device, queue } = gpu;
   const data = await fetch(base + 'deep.json').then((r) => (r.ok ? r.json() : { kinds: [], objects: [] })).catch(() => ({ kinds: [], objects: [] }));
@@ -321,7 +327,7 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
       objs.push(o); lit.add(o); patchMag.set(o, k[1]);
     }
   }
-  const N = objs.length;
+  const N = objs.length, cluster = objs.map(isCluster);
   const pos = new Float64Array(N * 3), rad = new Float32Array(N), kind = new Uint8Array(N), seed = new Float32Array(N);
   objs.forEach((o, i) => { pos[i * 3] = o[3]; pos[i * 3 + 1] = o[4]; pos[i * 3 + 2] = o[5]; rad[i] = o[6]; kind[i] = o[2]; seed[i] = (o[8] % 997) * 0.731; });
   const { absmag, lum } = glow(objs, lit, patchMag);
@@ -395,5 +401,5 @@ export async function initDeep(gpu, globalsBuf, base, noise) {
     }
     return moved;
   }
-  return { seat, update, draw, drawBig, hasBig: () => big > 0, near, find, count: N, name: (i) => objs[i][0], labelled: (i) => objs[i][1] === 1, pos: (i, a) => pos[i * 3 + a], radius: (i) => rad[i], absmag: (i) => absmag[i], kind: (i) => data.kinds[kind[i]] };
+  return { seat, update, draw, drawBig, hasBig: () => big > 0, near, find, count: N, name: (i) => objs[i][0], labelled: (i) => objs[i][1] === 1, isCluster: (i) => cluster[i], pos: (i, a) => pos[i * 3 + a], radius: (i) => rad[i], absmag: (i) => absmag[i], kind: (i) => data.kinds[kind[i]] };
 }
