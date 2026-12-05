@@ -244,7 +244,7 @@ async function main() {
   setEngine($('engr').value / 100);
   $('engr').oninput = (e) => { setEngine(e.target.value / 100); keep('starhopperEng', e.target.value); };
   // search: every named star and galaxy; Enter flies to the best match, stopping a comfortable distance short
-  // rows: search key, shown name, position, where a fly-to stops, absolute magnitude, kind (0 star, 1 galaxy, 2 planet, 3 nebula or cluster), radius,
+  // rows: search key, shown name, position, where a fly-to stops, absolute magnitude, kind (0 star, 1 galaxy, 2 planet, 3 nebula, 4 exoplanet, 5 black hole, 6 star cluster), radius,
   // fame for search ties (0 Solar System, 1 a named star or a labelled galaxy, nebula or cluster, otherwise the rest)
   const index = [];
   gal.names.forEach((n, i) => index.push([n[0].toLowerCase(), n[0], gal.pos(i, 0), gal.pos(i, 1), gal.pos(i, 2), gal.radius(i) * 3.2, gal.absmag(i), 1, gal.radius(i), n[1] ? 1 : 2]));
@@ -274,7 +274,7 @@ async function main() {
   }
   // Search: the best few matches are listed as you type, ranked in search.js (how close the name is, then how
   // well known the thing is). Picking one makes it the target; its Fly button, or Enter, goes there.
-  const KIND = ['star', 'galaxy', 'Solar System', 'nebula or cluster', 'planet of another star', 'black hole'];
+  const KIND = ['star', 'galaxy', 'Solar System', 'nebula', 'planet of another star', 'black hole', 'cluster'];
   let chip = null;   // the kind picked from the chips under the box, or null
   const search = (text, max = 7) => rank(index, text, max, chip);
   let sugHits = [];
@@ -308,7 +308,7 @@ async function main() {
   }
   $('find').addEventListener('input', suggest);
   // type chips: browse by kind when the names are not known. One at a time; a second tap lets go.
-  const CHIPS = [['Planets', 2], ['Stars', 0], ['Galaxies', 1], ['Nebulae & clusters', 3], ['Exoplanets', 4], ['Black holes', 5]];
+  const CHIPS = [['Planets', 2], ['Stars', 0], ['Galaxies', 1], ['Nebulae', 3], ['Clusters', 6], ['Exoplanets', 4], ['Black holes', 5]];
   $('kc').replaceChildren(...CHIPS.map(([label, k]) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.setAttribute('aria-pressed', 'false');
     b.onclick = () => {
@@ -549,7 +549,7 @@ async function main() {
     for (const s of names.stars) { const fame = s[0] === 'Sol' ? 0 : s[0] ? 1 : 2; if (s[0]) index.push([s[0].toLowerCase(), s[0], s[2], s[3], s[4], 0.0004, s[5], 0, 0, fame]); if (s[1]) index.push([s[1].toLowerCase(), s[0] || s[1], s[2], s[3], s[4], 0.0004, s[5], 0, 0, fame]); }
     deep = dp; deep.seat(gal); markers = initMarkers(gpu, globalsBuf, exo.hosts);
     for (let i = 0; i < deep.count; i++) if (deep.labelled(i)) labels.add(deep.name(i), 'deep', deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.absmag(i) + 2, Infinity, deep.radius(i) * 1.2, 0, deep.radius(i));
-    for (let i = 0; i < deep.count; i++) index.push([deep.name(i).toLowerCase(), deep.name(i), deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.radius(i) * 2.6, deep.absmag(i), 3, deep.radius(i), deep.labelled(i) ? 1 : 2]);
+    for (let i = 0; i < deep.count; i++) index.push([deep.name(i).toLowerCase(), deep.name(i), deep.pos(i, 0), deep.pos(i, 1), deep.pos(i, 2), deep.radius(i) * 2.6, deep.absmag(i), deep.isCluster(i) ? 6 : 3, deep.radius(i), deep.labelled(i) ? 1 : 2]);
     // Black holes: a mark each (holes.js), a label under the Names toggle, and a search row (the names and their aliases).
     // A fly-to stops 200 AU out (the galactic centre: 0.02 pc), where the marked place is the whole view.
     holes = initHoles(gpu, globalsBuf, bh.holes);
