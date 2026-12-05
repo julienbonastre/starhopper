@@ -25,7 +25,7 @@ const NOISE_STUB = /*wgsl*/`fn vnoise(p: vec3f) -> f32 { return 0.5; }
 `;
 const MODEL = /*wgsl*/`
 const THIN = 0.74;
-struct GalP { fb: f32, rb: f32, h: f32, hz: f32, hzt: f32, col: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32, wob: f32, irr: f32, seed: f32, rag: f32, g: vec4f }
+struct GalP { fb: f32, rb: f32, h: f32, hz: f32, hzt: f32, col: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32, wob: f32, irr: f32, seed: f32, rag: f32, ins: f32, g: vec4f }
 // Hubble sequence: 0 E, 1 S0, 2 Sa, 3 Sab, 4 Sb, 5 Sbc, 6 Sc, 7 Scd, 8 Sd/Sm, 9 Irr
 const FB = array<f32, 10>(1.0, 0.55, 0.42, 0.34, 0.26, 0.18, 0.12, 0.08, 0.04, 0.0);
 const PITCH = array<f32, 10>(9.0, 9.0, 9.0, 11.0, 14.0, 17.0, 20.0, 24.0, 28.0, 30.0);
@@ -49,7 +49,7 @@ fn galParams(t: u32, flat: f32, seed: u32) -> GalP {
   p.wind = select(-1.0, 1.0, (seed & 2u) != 0u);
   p.phase = f32((seed >> 8u) & 255u) * 0.0246;
   p.wob = 0.0;                                   // arm wander where there is no fine detail yet (the sprite sets it)
-  p.rag = 0.0;                                   // how ragged the disc's outer edge is (see galEmit): set by what looks at it from outside
+  p.ins = 0.0; p.rag = 0.0;                                   // how ragged the disc's outer edge is (see galEmit): set by what looks at it from outside
   // irregulars (type 9) are drawn by irrLight: 1 any, 2 the Large Magellanic Cloud (bit 6), 3 the Small (bit 7)
   p.irr = 0.0; p.seed = f32(seed & 16777215u);
   // four numbers of its own for the arms (see galArm): the same wherever in the galaxy, so they are drawn here, once
@@ -68,6 +68,7 @@ const HII = vec3f(1.0, 0.28, 0.42);
 // lifted and made near-neutral (HOMEGAIN), as a photograph's white balance would, so the band is not brown smoke.
 const KIN = 0.28;
 const HOMEGAIN = vec3f(1.6, 1.75, 1.95);
+const BL_A = 0.16; const BL_B = 0.55; const BL_SOFT = 0.02; const BUL_STEEP = 0.0; const BL_C0 = 4.0; const BL_K = 3.2; const EXP_LO = 0.4;
 const RBAR = 0.3;      // a bar's half-length, in galaxy radii (the Milky Way's: about 4 kpc of 13.4)
 // emission (rgb, luminosity per unit volume for a galaxy of unit radius and unit luminosity) and dust (a) at q.
 // Fractal noise for structure, five octaves from about a thirteenth of the radius down. Each octave is used only
@@ -275,7 +276,7 @@ fn ellRay(ro: vec3f, rd: vec3f, p: GalP, t0: f32, t1: f32) -> f32 {
 fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32, wide: f32) -> vec4f {
   let r2 = dot(q.xy, q.xy); let r = sqrt(r2);
   let s2 = r2 + q.z * q.z / (p.qz * p.qz);
-  var bul = p.fb / (9.8696 * p.qz * p.rb * p.rb * p.rb) * pow(1.0 + s2 / (p.rb * p.rb), -2.0) * (1.0 - smoothstep(1.0, 1.7, sqrt(s2)));
+  var bul = p.fb / (9.8696 * p.qz * p.rb * p.rb * p.rb) * pow(1.0 + s2 / (p.rb * p.rb), -2.0 - BUL_STEEP * p.ins) * (1.0 - smoothstep(1.0, 1.7, sqrt(s2)));
   if (p.fb >= 0.999) { bul = p.fb / p.qz * ellSph(s2) * (1.0 - smoothstep(1.0, 1.7, sqrt(s2))); return vec4f(OLD * bul, 0.0); }
   let az = abs(q.z);
   let ex = (1.0 - p.fb) / (12.566 * p.h * p.h) * exp(-r / p.h);
@@ -945,6 +946,7 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     let N = V.steps;
     let kap = V.kappa * mix(1.0, KIN, inW);
     let tint = mix(vec3f(1.0), HOMEGAIN, vec3f(inW));
+    Pm.ins = select(0.0, 1.0 - smoothstep(BL_A, BL_B, length(ro)), within);
     var acc = vec3f(0.0); var tr = 1.0; var prev = t0; var tau = 0.0; var te = 0.0;
     let sd = f32(v.id.y & 1023u);
     for (var s = 0.0; s < N; s += 1.0) {
@@ -977,7 +979,30 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     if (outK > 0.0 && P.fb > 0.01 && P.fb < 0.999) { acc += OLD * (B.c * (front + tr * (bulgeAt(B, tSph) - bulgeAt(B, t1)))); }
     // Exposure: the camera (and the eye) adapts to how much brighter its surroundings are than at the Sun, so inside a
     // bulge the glow stays a glow. Exactly 1 from the Sun's radius outward, falling smoothly toward the centre.
-    let expo = select(1.0, mix(0.08, 1.0, pow(smoothstep(0.0, 0.55, length(ro)), 0.4)), within);
+    // Black level. Inside the Milky Way the light that arrives from every direction, even straight out of the plane, is
+    // the column of the disc and the bulge above the camera, and it is nearly the same wherever the camera is within a
+    // few kiloparsecs of the centre. Added to the band it is a grey wash that exposure alone cannot take out (dimming
+    // everything dims the band as much). The eye and the camera set their black to the darkest sky: here the column
+    // straight up out of the plane, in closed form, is taken off, fading out toward the Sun's radius, where it is
+    // the dark sky of the Earth view and is left alone.
+    if (within) {
+      let ub = clamp((length(ro) - BL_A) / (BL_B - BL_A), 0.0, 1.0);
+      let wb = (2.0 * (1.0 - pow(ub, 2.2)) + 1.8 * pow(1.0 - ub, 3.0)) * mix(0.7, 1.0, smoothstep(0.0, 0.1, length(ro)));
+      let sg = select(1.0, -1.0, ro.z < 0.0);
+      let rx = ro.xy; let r0 = length(rx); let z0 = abs(ro.z);
+      let rad0 = (1.0 - P.fb) / (12.566 * P.h * P.h) * exp(-r0 / P.h) * (1.0 - smoothstep(0.75, 1.65, r0));
+      let colD = rad0 * ((1.0 - THIN) * exp(-z0 / P.hzt) + THIN * 0.95 * exp(-z0 / P.hz));
+      let Bv = bulgeRay(ro, vec3f(0.0, 0.0, sg), P);
+      let colB = Bv.c * (bulgeAt(Bv, 1.7) - bulgeAt(Bv, 0.0));
+      // (toward the centre the bulge is left to glow: that is where it is brightest)
+      let cg = dot(rd, -ro) / max(length(ro), 1e-4);
+      let keepB = pow(max(cg, 0.0), BL_C0);
+      let bl = dot(OLD * HOMEGAIN, vec3f(0.3, 0.6, 0.1)) * (colD + colB * (1.0 - keepB)) * wb;
+      // (taken off the brightness, with the colour kept: off each channel the rim of the glow turned orange)
+      let L = dot(acc, vec3f(0.3, 0.6, 0.1)); let xl = L - bl;
+      acc *= 0.5 * (xl + sqrt(xl * xl + bl * bl * BL_SOFT)) / max(L, 1e-6);
+    }
+    let expo = select(1.0, mix(EXP_LO, 1.0, pow(smoothstep(0.0, 0.55, length(ro)), 0.4)), within);
     sum += acc * (v.lum * omega * v.weight * expo);
     if (v.id.z == 1u) { wall = select(tau / max(t1, 1e-6), 1.0 / max(te, 1e-6), te > 0.0); }
   }
