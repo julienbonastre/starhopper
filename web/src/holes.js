@@ -7,7 +7,7 @@
 // kilometres across. The Gaia ones are dormant and have no disc, which is the honest point.
 import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
-import { shadowRadius, discStrength, companionLook, lensAmount, markerFade } from './holelook.js';
+import { shadowRadius, discStrength, companionLook, lensAmount, markerFade, markerLensFade } from './holelook.js';
 
 const SHADER = /*wgsl*/`
 ${GLOBALS}
@@ -105,6 +105,14 @@ export function initHoles(gpu, globalsBuf, holes) {
       out[near * 4 + 3] *= markerFade(rpx);
       if (vz > 0 && amt > 0) {
         lens[0] = 0.5 + 0.5 * vx * f / aspect / vz; lens[1] = 0.5 - 0.5 * vy * f / vz; lens[2] = rh; lens[3] = amt;
+        // other holes' marks near it on the screen would be bent into stray rings beside the disc: fade them with the lens
+        for (let i = 0; i < N; i++) {
+          if (i === near) continue;
+          const ox = out[i * 4], oy = out[i * 4 + 1], oz = out[i * 4 + 2], wz = ox * cam.fwd[0] + oy * cam.fwd[1] + oz * cam.fwd[2];
+          if (wz <= 0) continue;
+          const sx = 0.5 + 0.5 * (ox * cam.right[0] + oy * cam.right[1] + oz * cam.right[2]) * f / aspect / wz, sy = 0.5 - 0.5 * (ox * cam.up[0] + oy * cam.up[1] + oz * cam.up[2]) * f / wz;
+          out[i * 4 + 3] *= markerLensFade(Math.hypot((sx - lens[0]) * aspect, sy - lens[1]) / rh, amt);
+        }
         const Rd = shadowRadius(h), k = H / 1000, s = discStrength(h), co = companionLook(h);
         sprites.fill(0);
         if (co) {
