@@ -18,8 +18,11 @@
 //    root is a display choice (the true range is thousands to one). Past 5 Gpc from the camera the light falls faster
 //    than that, a display choice too, so that the survey seen whole stays points. The redshift of the light as the
 //    camera would see it is not worked out: the camera is not an observer anywhere real.
-//  - a brighter point is larger and brighter at its centre; a faint one is small, and below about a screen pixel it
-//    keeps its size and loses brightness. So faint means dim, on a dense phone screen as on a desktop.
+//  - a point is a smooth round blob, never narrower than MIN_HALF render pixels in half width (about 10 across): a
+//    narrower one would be sampled by the pixel grid at a few pixels only, and jump from one to the next as the view
+//    turns (a sheet of 300,000 of them sparkles). Its light is spread over that area, so the blob is as dim as it is
+//    wide: the light is kept, the peak falls. A brighter point is wider only where its light would ask for more than
+//    the floor, which on a desktop screen few do; mostly it is brighter at its centre.
 //  - its colour follows its redshift, roughly as the survey itself saw it: blue-white up to a redshift of about 2,
 //    then warmer as the absorption by hydrogen along the way (the Lyman-alpha forest) moves into visible light,
 //    through yellow near 3 to orange and red past 4. The steps are a display choice; the order is real.
@@ -65,6 +68,8 @@ export const share = (e, h) => { const w = FADE * (1 - e), t = e / (1 + 0.5 * w)
 // The catalogue's magnitude code (see pipeline/quasars.mjs) to the factor on a point's light: the square root of its
 // luminosity (0.1 dex a code, which is half a magnitude), over the catalogue's mean of that, so that the average is 1.
 export const LUM_MEAN_CODE = 7.5, lumOf = (code) => 10 ** (0.1 * (code - LUM_MEAN_CODE));
+// the narrowest half width of a point, in render pixels: about 2 pixels across at least the gaussian's one-sigma core
+export const MIN_HALF = 5.0;
 const SHADER = /*wgsl*/`
 ${GLOBALS}
 struct Q { gain: f32, step: f32, count: f32, px: f32, cam: vec3f, bright: f32 }
@@ -120,8 +125,11 @@ fn hash(i: u32) -> f32 { var x = i * 747796405u + 2891336453u; x = ((x >> ((x >>
   let lum = exp2(0.33219281 * (f32(dq >> 12u) - ${LUM_MEAN_CODE}));
   let light = amp * Qu.bright * lum * select(5.0e9 / max(dist, 1.0e9), far * far * sqrt(far), dist > 5.0e9);
   // A brighter point is wider and brighter in the middle (the width goes as the fourth root of the light). It is
-  // never drawn narrower than a screen pixel or so: below that it keeps its light by losing brightness instead.
-  let wide = clamp(1.35 * sqrt(sqrt(light * 1.094)), 1.35 / Qu.px, 3.0); let half = wide * Qu.px;
+  // never drawn narrower than ${MIN_HALF.toFixed(2)} render pixels in half width: below that it keeps its light by losing brightness
+  // instead (the peak falls with the area), and its gaussian is wide enough (a sigma of 0.7 pixel or so) for the
+  // pixel grid to sample it smoothly, so a point turning with the view fades from one pixel to the next and does not
+  // jump between them.
+  let wide = max(min(1.35 * sqrt(sqrt(light * 1.094)), 3.0), ${MIN_HALF.toFixed(2)} / Qu.px); let half = wide * Qu.px;
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
   o.pos = vec4f(p.xy + corner * half * 2.0 / G.viewport, 0.5, 1.0);
   o.uv = corner;
@@ -130,13 +138,14 @@ fn hash(i: u32) -> f32 { var x = i * 747796405u + 2891336453u; x = ((x >> ((x >>
   var col = mix(vec3f(0.62, 0.78, 1.0), vec3f(1.0, 0.86, 0.6), smoothstep(5.6e9, 6.6e9, r));
   col = mix(col, vec3f(1.0, 0.58, 0.3), smoothstep(6.6e9, 7.5e9, r));
   col = mix(col, vec3f(1.0, 0.34, 0.2), smoothstep(7.5e9, 8.3e9, r));
-  // 0.713: the area under the round profile of the fragment shader, for a point of half width 1
-  o.col = col * (light / (0.713 * wide * wide));
+  // 0.785: the area under the round profile of the fragment shader (1 - r squared, cubed), for a point of half width 1
+  o.col = col * (light / (0.785 * wide * wide));
   return o;
 }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
-  // a round point that reaches zero at the edge of its square
-  return vec4f(i.col * max(exp(-4.0 * dot(i.uv, i.uv)) - 0.0183, 0.0), 1.0);
+  // a round point that reaches zero, smoothly, at the edge of its square (a cheap stand-in for a gaussian: no exp)
+  let q = max(1.0 - dot(i.uv, i.uv), 0.0);
+  return vec4f(i.col * (q * q * q), 1.0);
 }`;
 
 // base: where the data files are
