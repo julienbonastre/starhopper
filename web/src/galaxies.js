@@ -268,6 +268,21 @@ fn ellRay(ro: vec3f, rd: vec3f, p: GalP, t0: f32, t1: f32) -> f32 {
   // (the sphere the sum is cut to has a rim; fading by the closest pass keeps it from showing, as the density's own cut does)
   return sum * p.fb / (19.7392 * p.qz) * (1.0 - smoothstep(0.9, 1.7, sqrt(d)));
 }
+// The nucleus of a disc galaxy: the column along a ray (galaxy units) between t0 and t1 of four Plummer terms with widths
+// from 0.002 R (27 pc in the Milky Way) to 0.054 R, each carrying the same light (see the call in the volume march).
+const NUC_A = vec4f(0.0012, 0.003, 0.008, 0.02);
+const NUC_W = vec4f(0.55, 0.3, 0.12, 0.03);
+const NUC_GAIN = 0.003; const NUC_TINT = vec3f(1.25, 1.0, 0.75);
+fn nucRay(ro: vec3f, rd: vec3f, p: GalP, t0: f32, t1: f32) -> f32 {
+  let O = vec3f(ro.xy, ro.z / p.qz); let D = vec3f(rd.xy, rd.z / p.qz);
+  let aa = dot(D, D); let mid = dot(O, D) / aa; let d = max(dot(O, O) - mid * mid * aa, 0.0);
+  var sum = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let a = NUC_A[i]; let m2 = a * a + d; let B = BulRay(aa, mid, m2, sqrt(aa / m2), 0.0);
+    sum += NUC_W[i] * a / m2 * (bulgeAt(B, t1) - bulgeAt(B, t0));
+  }
+  return sum * p.fb / (19.7392 * p.qz);
+}
 // detail 0 skips the noise (used by the impostor's bulge-only path and by low settings).
 // qn: where the noise is looked up (the volume march keeps it on unjittered shells, so cloud detail finer than a
 // step survives; everything smooth uses the jittered q)
@@ -1007,6 +1022,15 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     }
     let expo = select(1.0, mix(EXP_LO, 1.0, pow(smoothstep(0.0, 0.55, length(ro)), 0.4)), within);
     sum += acc * (v.lum * omega * v.weight * expo);
+    // The nucleus. The bulge above has a core a sixth of the disc's radius wide and its surface brightness is flat across
+    // it, so near the centre the black level and exposure take more off than the flat core gives and the middle fades.
+    // A real nucleus climbs steeply to the middle: four Plummer terms a factor of three apart in width, equal in light per
+    // octave (a density falling as the inverse square of the distance), summed in closed form like an elliptical, from the
+    // camera outward. Not taken through the black level or the exposure factor; faded out toward the Sun's radius, where
+    // the sky is as it was (to a camera there the nucleus is a point).
+    if (within && P.fb > 0.01 && P.fb < 0.999) {
+      sum += OLD * NUC_TINT * (nucRay(ro, rd, P, 0.0, tSph) * NUC_GAIN * (1.0 - smoothstep(0.1, 0.4, length(ro))) * v.lum * omega * v.weight);
+    }
     if (v.id.z == 1u) { wall = select(tau / max(t1, 1e-6), 1.0 / max(te, 1e-6), te > 0.0); }
   }
   // alpha, for the far stars: one over the distance (in the host galaxy's radii) at which its dust reaches optical
