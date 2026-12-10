@@ -550,7 +550,10 @@ fn bvColour(bv: f32) -> vec3f {
   let ci = ii / F.per; let n = u32(F.n);
   let g = vec3i(i32(ci % n), i32((ci / n) % n), i32(ci / (n * n))) - F.n / 2;
   let wc = F.cell + g;
-  let h = pcg3(bitcast<vec3u>(wc) + vec3u(ii % F.per, F.level * 7919u, 0u));
+  // (the star's number within its cell goes in beside the cell's z, not added to its x: added to x, star k of a cell would
+  // be star 0 of the cell k along, the same jitter and brightness, and the stars would stand in straight rows along x)
+  let wu = bitcast<vec3u>(wc);
+  let h = pcg3(vec3u(wu.x + F.level * 7919u, wu.y + F.level * 104729u, wu.z * 64u + ii % F.per));
   let h2 = pcg3(h);
   let u1 = vec3f(h) / 4294967296.0; let u2 = vec3f(h2) / 4294967296.0;
   let rel = (vec3f(g) + u1 - F.frac) * F.size;
