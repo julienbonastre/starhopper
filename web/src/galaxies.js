@@ -273,6 +273,10 @@ fn ellRay(ro: vec3f, rd: vec3f, p: GalP, t0: f32, t1: f32) -> f32 {
 const NUC_A = vec4f(0.0012, 0.003, 0.008, 0.02);
 const NUC_W = vec4f(0.55, 0.3, 0.12, 0.03);
 const NUC_GAIN = 0.003; const NUC_TINT = vec3f(1.25, 1.0, 0.75);
+// Exposure for the last 200 pc: closer than that the camera is inside the nucleus and the light would wash the whole sky
+// and drown the stars (and the black hole's own close-up); it eases off with the square of the distance, to a floor.
+// 0.015 R is 200 pc: from there outward the factor is exactly 1.
+fn NUC_INNER(r: f32) -> f32 { let k = min(r / 0.015, 1.0); return max(k * k, 0.0005); }
 fn nucRay(ro: vec3f, rd: vec3f, p: GalP, t0: f32, t1: f32) -> f32 {
   let O = vec3f(ro.xy, ro.z / p.qz); let D = vec3f(rd.xy, rd.z / p.qz);
   let aa = dot(D, D); let mid = dot(O, D) / aa; let d = max(dot(O, O) - mid * mid * aa, 0.0);
@@ -1029,7 +1033,7 @@ fn ign(p: vec2f) -> f32 { return 0.25 + 0.5 * fract(52.9829189 * fract(dot(p, ve
     // camera outward. Not taken through the black level or the exposure factor; faded out toward the Sun's radius, where
     // the sky is as it was (to a camera there the nucleus is a point).
     if (within && P.fb > 0.01 && P.fb < 0.999) {
-      sum += OLD * NUC_TINT * (nucRay(ro, rd, P, 0.0, tSph) * NUC_GAIN * (1.0 - smoothstep(0.1, 0.4, length(ro))) * v.lum * omega * v.weight);
+      sum += OLD * NUC_TINT * (nucRay(ro, rd, P, 0.0, tSph) * NUC_GAIN * (1.0 - smoothstep(0.1, 0.4, length(ro))) * NUC_INNER(length(ro)) * v.lum * omega * v.weight);
     }
     if (v.id.z == 1u) { wall = select(tau / max(t1, 1e-6), 1.0 / max(te, 1e-6), te > 0.0); }
   }
