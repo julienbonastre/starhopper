@@ -8,6 +8,7 @@ import { GLOBALS, HDR } from './gpu.js';
 import { cam } from './camera.js';
 import { T1, CELLS, REACH, INNER0, INNER1, FADE, PEAK, CEIL, LUM0, LUM1, SIGMA, PIECES, GLOW0, GLOW1, GLOWAT, shellBox, layers, keepPerRho, candidates } from './farstars.js';
 import { drawLattice } from './cull.js';
+import { markFamous } from './famous.js';
 import { DETAIL_N, DETAIL_TA, DETAIL_TB, DETAIL_VARY, detailWeight, ownFrames, outside } from './galdetail.js';
 
 // Value noise, read from a small repeating 3D texture of random values (one filtered fetch instead of eight hashes).
@@ -25,7 +26,7 @@ const NOISE_STUB = /*wgsl*/`fn vnoise(p: vec3f) -> f32 { return 0.5; }
 `;
 const MODEL = /*wgsl*/`
 const THIN = 0.74;
-struct GalP { fb: f32, rb: f32, h: f32, hz: f32, hzt: f32, col: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32, wob: f32, irr: f32, seed: f32, rag: f32, ins: f32, g: vec4f }
+struct GalP { fb: f32, rb: f32, h: f32, hz: f32, hzt: f32, col: f32, pitch: f32, arms: f32, armC: f32, clump: f32, bar: f32, qz: f32, wind: f32, phase: f32, wob: f32, irr: f32, seed: f32, rag: f32, ins: f32, dk: f32, g: vec4f }
 // Hubble sequence: 0 E, 1 S0, 2 Sa, 3 Sab, 4 Sb, 5 Sbc, 6 Sc, 7 Scd, 8 Sd/Sm, 9 Irr
 const FB = array<f32, 10>(1.0, 0.55, 0.42, 0.34, 0.26, 0.18, 0.12, 0.08, 0.04, 0.0);
 const PITCH = array<f32, 10>(9.0, 9.0, 9.0, 11.0, 14.0, 17.0, 20.0, 24.0, 28.0, 30.0);
@@ -54,7 +55,15 @@ fn galParams(t: u32, flat: f32, seed: u32) -> GalP {
   p.irr = 0.0; p.seed = f32(seed & 16777215u);
   // four numbers of its own for the arms (see galArm): the same wherever in the galaxy, so they are drawn here, once
   let us = (seed & 16777215u) * 5u; p.g = vec4f(rnd(us + 1u), rnd(us + 2u), rnd(us + 3u), rnd(us + 4u));
+  p.dk = 1.0;                                    // how much dust the thin disc carries, as a multiple of the usual
   if (b == 9u) { p.irr = select(select(1.0, 2.0, (t & 64u) != 0u), 3.0, (t & 128u) != 0u); p.bar = 0.0; }
+  // The two famous spirals (marked in the table by markFamous, famous.js; bits 6 and 7 of a spiral's type are free)
+  if (b != 9u && b != 0u && (t & 64u) != 0u) {          // M 104, the Sombrero: a big bright bulge, a thin disc, one hard dust lane
+    p.fb = 0.62; p.rb = 0.14; p.qz = 0.72; p.h = 0.3; p.hz = 0.02; p.hzt = 0.05; p.col = 1.0 / (THIN + (1.0 - THIN) * p.hz / p.hzt);
+    p.armC = 0.1; p.clump = 0.0; p.bar = 0.0; p.dk = 30.0;
+  } else if (b != 9u && b != 0u && (t & 128u) != 0u) {  // M 51, the Whirlpool: two strong, tightly wound grand-design arms
+    p.fb = 0.1; p.armC = 1.0; p.clump = 0.3; p.bar = 0.0; p.arms = 2.0; p.pitch = 1.0 / tan(radians(21.0));
+  }
   return p;
 }
 // Surface brightness is shown as the flux falling on one pixel of a reference view (1000 px tall, 60 degrees), so the
@@ -355,7 +364,7 @@ fn galEmit(q: vec3f, qn: vec3f, p: GalP, sd: f32, detail: f32, t: f32, foot: f32
   // two pixels of thresholded cloud is a row of blocky dashes, not a lane)
   let hd0 = p.hz * 0.32; let hd = max(hd0, foot * 3.0 * wide);
   let cloud = mix(1.0, mix(2.0, 5.0 * smoothstep(0.46, 0.64, nf * 0.45 + nc * 0.55), smoothstep(0.3, 0.85, hd0 / hd)), dd);
-  let dust = (1.0 - p.fb) * hd0 / hd * exp(-r / (p.h * 1.5) - zd / hd) * (0.2 + 7.0 * lane * laneK * smoothstep(0.18, 0.45, r) * (1.0 - 0.95 * smoothstep(0.45, 0.9, r)) * inner * p.armC + p.clump) * 1.9 * cloud * (1.0 - smoothstep(1.0, 1.5, r)) * select(1.0, 0.15, p.irr > 0.5);
+  let dust = (1.0 - p.fb) * hd0 / hd * exp(-r / (p.h * 1.5) - zd / hd) * (0.2 + 7.0 * lane * laneK * smoothstep(0.18, 0.45, r) * (1.0 - 0.95 * smoothstep(0.45, 0.9, r)) * inner * p.armC + p.clump) * 1.9 * cloud * (1.0 - smoothstep(1.0, 1.5, r)) * select(1.0, 0.15, p.irr > 0.5) * p.dk;
   return vec4f(col, dust);
 }
 `;
@@ -1097,6 +1106,7 @@ export async function initGalaxies(gpu, globalsBuf, base, quality) {
   const { device, queue } = gpu;
   const [meta, bin] = await Promise.all([fetch(base + 'galaxies.json').then((r) => r.json()), fetch(base + 'galaxies.bin').then((r) => r.arrayBuffer())]);
   const N = meta.count, HALF = meta.half, STEP = meta.step, u = new Uint32Array(bin), f = new Float32Array(bin);
+  markFamous(meta.names, u, f, (i) => [0, 1, 2].map((a) => u[i * 10 + a] * STEP - HALF));      // M 104 and M 51 (see famous.js), before the table goes to the GPU
   const inst = device.createBuffer({ size: bin.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   queue.writeBuffer(inst, 0, bin);
   const add = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } };
