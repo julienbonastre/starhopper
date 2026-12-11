@@ -34,7 +34,9 @@ fn vnoise(p: vec3f) -> f32 {
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
   let ci = ii / F.per; let n = u32(F.n);
   let g = vec3i(i32(ci % n), i32((ci / n) % n), i32(ci / (n * n))) - F.n / 2;
-  let h = pcg3(bitcast<vec3u>(F.cell + g) + vec3u(ii % F.per, F.level * 7919u + 77u, 0u));
+  // the star number goes beside z (per is at most 12, under 64), so star k of a cell never repeats star 0 of the cell k along
+  let wu = bitcast<vec3u>(F.cell + g);
+  let h = pcg3(vec3u(wu.x + F.level * 7919u + 77u, wu.y + F.level * 104729u, wu.z * 64u + ii % F.per));
   let h2 = pcg3(h);
   let u1 = vec3f(h) / 4294967296.0; let u2 = vec3f(h2) / 4294967296.0;
   let rel = (vec3f(g) + u1 - F.frac) * F.size;
