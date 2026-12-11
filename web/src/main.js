@@ -71,7 +71,7 @@ async function main() {
   const cmb = initCmb(gpu, globalsBuf, base);
   const qso = initQuasars(gpu, globalsBuf, base);
   // nebulae, clusters and exoplanet hosts arrive after the first frame: until then these stand in for them
-  let deep = { count: 0, near: { id: -1, edge: Infinity }, update() {}, draw() {}, hasBig: () => false }, markers = { count: 0, update() {}, draw() {} }, holes = { count: 0, update() {}, draw() {} };
+  let deep = { count: 0, near: { id: -1, edge: Infinity }, update() {}, draw() {}, hasBig: () => false }, markers = { count: 0, update() {}, draw() {} }, holes = { count: 0, near: { id: -1, dist: Infinity, r: 0 }, update() {}, draw() {} };
   // the planets are placed for today's date (?jd= pins it, for repeatable renders)
   const jd = +(params.get('jd') || 0) || jdNow();
   const bodies = initBodies(gpu, globalsBuf, base, jd, gal.noise, LEVEL === 0 ? 0 : 2048, LEVEL);
@@ -620,6 +620,9 @@ async function main() {
     if (show.proc) ctx = Math.min(ctx, Math.max(gn.spacing, gn.edge * 0.05) * Math.pow(1e6, od));
     if (deep.near.id >= 0) ctx = Math.min(ctx, Math.max(deep.near.edge, deep.radius(deep.near.id) * 0.15));
     flight.context = Math.min(ctx, 3e8);
+    // a black hole is a thing to ease in to as well: without it the speed near one followed the nearest star, parsecs
+    // away, and a touch of thrust crossed its whole close-up (a fly-to stops 200 AU out) in an instant
+    if (holes.near.id >= 0) flight.context = Math.min(flight.context, Math.max(holes.near.dist, holes.near.r * 3));
     const bn = bodies.near;
     if (bn.id >= 0) flight.context = Math.min(flight.context, Math.max(bn.alt, bodies.radius(bn.id) * 0.02), bn.ring);   // rings are a thing to ease in to as well
     tick(now);   // the clock first, so that the flight, the lock and the picture all use this frame's positions

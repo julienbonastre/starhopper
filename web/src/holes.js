@@ -84,6 +84,8 @@ export function initHoles(gpu, globalsBuf, holes) {
   // the lens for the final pass: screen centre (0..1), shadow radius (fractions of the screen height), amount
   const lens = new Float32Array(8);
   let spritesOn = false;
+  // the nearest hole, for the flight model: its index, distance (pc) and drawn shadow radius (pc)
+  const nearH = { id: -1, dist: Infinity, r: 0 };
   function update(W = 1600, H = 1000) {
     const px = cam.p[0], py = cam.p[1], pz = cam.p[2];
     let near = -1, nd = Infinity;
@@ -95,6 +97,7 @@ export function initHoles(gpu, globalsBuf, holes) {
       if (d < nd) { nd = d; near = i; }
     }
     lens.fill(0); spritesOn = false;
+    nearH.id = near; nearH.dist = nd; nearH.r = near >= 0 ? shadowRadius(holes[near]) : 0;
     if (near >= 0) {
       // the nearest one, in double precision: where it is on the screen and how big its shadow is drawn (1/distance)
       const h = holes[near], x = out[near * 4], y = out[near * 4 + 1], z = out[near * 4 + 2];
@@ -132,5 +135,5 @@ export function initHoles(gpu, globalsBuf, holes) {
     pass.setPipeline(pipeline); pass.setBindGroup(0, bind); pass.setVertexBuffer(0, buf); pass.draw(4, N);
     if (spritesOn) { pass.setPipeline(spritePipe); pass.setBindGroup(0, bind); pass.setVertexBuffer(0, spriteBuf); pass.draw(4, 1); }
   }
-  return { update, draw, count: N, lens, list: holes };
+  return { update, draw, count: N, lens, list: holes, near: nearH };
 }
